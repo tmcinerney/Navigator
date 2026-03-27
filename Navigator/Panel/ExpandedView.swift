@@ -32,17 +32,13 @@ struct ExpandedView: View {
 
             Spacer()
 
-            Text("Navi")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.5))
-
-            Spacer()
-
             // Collapse chevron
             Button(action: { coordinator.collapsePanel() }) {
                 Image(systemName: "chevron.up")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
         }
@@ -65,7 +61,7 @@ struct ExpandedView: View {
             // Separator + Transcript (when visible)
             if coordinator.panelState == .expandedWithTranscript {
                 Divider()
-                    .background(.white.opacity(0.06))
+                    .background(.primary.opacity(0.06))
                     .padding(.horizontal, 8)
                     .padding(.top, 8)
 
@@ -77,7 +73,7 @@ struct ExpandedView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 10)
-                .fill(.black.opacity(0.3))
+                .fill(.primary.opacity(0.06))
         )
     }
 
@@ -90,7 +86,7 @@ struct ExpandedView: View {
                 ControlButton(
                     systemName: coordinator.isMuted ? "mic.slash.fill" : "mic.fill",
                     isActive: !coordinator.isMuted,
-                    activeColor: .white,
+                    activeColor: .primary,
                     action: { coordinator.toggleMute() }
                 )
 

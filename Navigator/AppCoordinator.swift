@@ -138,6 +138,10 @@ final class AppCoordinator {
         audioSendTask = nil
         eventProcessTask = nil
 
+        // AIDEV-NOTE: Must reset before next session or send loop permanently suppresses audio
+        isNaviSpeaking = false
+        isMuted = false
+
         audioCapture.stop()
         audioPlayback.stop()
         await sessionManager?.stop()

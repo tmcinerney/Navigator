@@ -25,28 +25,43 @@ class FloatingPanelController: NSPanel {
         // Follow active Space
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
+
+        // AIDEV-NOTE: Use a plain NSView as the clip container. NSVisualEffectView
+        // doesn't reliably clip subviews via masksToBounds, and NSHostingView draws
+        // its own opaque background that leaks outside rounded corners. A wrapper
+        // NSView with masksToBounds clips everything cleanly.
+        let clipView = NSView()
+        clipView.wantsLayer = true
+        clipView.layer?.cornerRadius = 24 // pill radius by default
+        clipView.layer?.masksToBounds = true
+
         // Vibrancy background
         let visualEffect = NSVisualEffectView()
         visualEffect.material = .hudWindow
         visualEffect.blendingMode = .behindWindow
         visualEffect.state = .active
-        visualEffect.wantsLayer = true
-        visualEffect.layer?.cornerRadius = 24 // pill radius by default
+        visualEffect.translatesAutoresizingMaskIntoConstraints = false
 
         // Host SwiftUI content
         let panelContent = PanelContentView(coordinator: coordinator)
         let hostingView = NSHostingView(rootView: panelContent)
         hostingView.translatesAutoresizingMaskIntoConstraints = false
 
-        visualEffect.addSubview(hostingView)
+        clipView.addSubview(visualEffect)
+        clipView.addSubview(hostingView)
         NSLayoutConstraint.activate([
-            hostingView.topAnchor.constraint(equalTo: visualEffect.topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: visualEffect.bottomAnchor),
-            hostingView.leadingAnchor.constraint(equalTo: visualEffect.leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: visualEffect.trailingAnchor),
+            visualEffect.topAnchor.constraint(equalTo: clipView.topAnchor),
+            visualEffect.bottomAnchor.constraint(equalTo: clipView.bottomAnchor),
+            visualEffect.leadingAnchor.constraint(equalTo: clipView.leadingAnchor),
+            visualEffect.trailingAnchor.constraint(equalTo: clipView.trailingAnchor),
+
+            hostingView.topAnchor.constraint(equalTo: clipView.topAnchor),
+            hostingView.bottomAnchor.constraint(equalTo: clipView.bottomAnchor),
+            hostingView.leadingAnchor.constraint(equalTo: clipView.leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: clipView.trailingAnchor),
         ])
 
-        contentView = visualEffect
+        contentView = clipView
 
         // Position: top-right of screen with padding
         if let screen = NSScreen.main {
@@ -73,13 +88,40 @@ class FloatingPanelController: NSPanel {
         }
     }
 
+    /// Nudge the panel so it stays fully within the visible screen area.
+    func clampToScreen() {
+        guard let screen = screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        var origin = frame.origin
+
+        // Clamp horizontally
+        if origin.x + frame.width > visible.maxX {
+            origin.x = visible.maxX - frame.width
+        }
+        if origin.x < visible.minX {
+            origin.x = visible.minX
+        }
+
+        // Clamp vertically (macOS origin is bottom-left)
+        if origin.y < visible.minY {
+            origin.y = visible.minY
+        }
+        if origin.y + frame.height > visible.maxY {
+            origin.y = visible.maxY - frame.height
+        }
+
+        if origin != frame.origin {
+            setFrameOrigin(origin)
+        }
+    }
+
     /// Update the corner radius to match the current panel state.
     func updateCornerRadius(for state: PanelState) {
-        guard let visualEffect = contentView as? NSVisualEffectView else { return }
+        guard let clipLayer = contentView?.layer else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.3
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            visualEffect.layer?.cornerRadius = state == .pill ? 24 : 14
+            clipLayer.cornerRadius = state == .pill ? 24 : 14
         }
     }
 }
@@ -101,7 +143,6 @@ struct PanelContentView: View {
             switch coordinator.panelState {
             case .pill:
                 PillView(coordinator: coordinator)
-                    .onTapGesture { coordinator.expandPanel() }
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
 
             case .expanded, .expandedWithTranscript:
@@ -114,14 +155,12 @@ struct PanelContentView: View {
             coordinator.collapsePanel()
         }
         .onChange(of: coordinator.panelState) { _, newState in
-            // Update the NSPanel corner radius to match
-            if let panel = NSApp.windows.first(where: { $0 is FloatingPanelController }) as? FloatingPanelController {
-                panel.updateCornerRadius(for: newState)
-            }
-            // Resize window to fit content
-            if let panel = NSApp.windows.first(where: { $0 is FloatingPanelController }) {
-                // Let SwiftUI drive the size via contentView's intrinsic size
-                panel.invalidateShadow()
+            guard let panel = NSApp.windows.first(where: { $0 is FloatingPanelController }) as? FloatingPanelController else { return }
+            panel.updateCornerRadius(for: newState)
+
+            // After SwiftUI resizes the content, ensure the panel stays on-screen
+            DispatchQueue.main.async {
+                panel.clampToScreen()
             }
         }
     }

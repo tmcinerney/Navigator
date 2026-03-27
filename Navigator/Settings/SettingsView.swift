@@ -26,12 +26,14 @@ struct SettingsView: View {
 
 struct GeneralTab: View {
     @AppStorage("launchAtLogin") private var launchAtLogin = false
+    @AppStorage("showPanelOnStartup") private var showPanelOnStartup = true
     @AppStorage("defaultPanelState") private var defaultPanelState = "pill"
     @AppStorage("defaultTranscriptOn") private var defaultTranscriptOn = false
 
     var body: some View {
         Form {
             Toggle("Launch at login", isOn: $launchAtLogin)
+            Toggle("Show panel on startup", isOn: $showPanelOnStartup)
 
             Picker("Default panel state", selection: $defaultPanelState) {
                 Text("Pill").tag("pill")

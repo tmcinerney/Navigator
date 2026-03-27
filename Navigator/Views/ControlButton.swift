@@ -11,11 +11,11 @@ struct ControlButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isActive ? activeColor : .white.opacity(0.7))
+                .foregroundStyle(isActive ? activeColor : .secondary)
                 .frame(width: 36, height: 36)
                 .background(
                     Circle()
-                        .fill(isActive ? activeColor.opacity(0.15) : .white.opacity(0.08))
+                        .fill(isActive ? activeColor.opacity(0.15) : .primary.opacity(0.08))
                 )
                 .overlay(
                     Circle()

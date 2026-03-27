@@ -3,8 +3,25 @@ import SwiftUI
 @main
 struct NavigatorApp: App {
 
-    @State private var coordinator = AppCoordinator()
+    @State private var coordinator: AppCoordinator
     @State private var panelController: FloatingPanelController?
+    @AppStorage("showPanelOnStartup") private var showPanelOnStartup = true
+
+    init() {
+        let coord = AppCoordinator()
+        _coordinator = State(initialValue: coord)
+
+        // AIDEV-NOTE: Read directly from UserDefaults since @AppStorage isn't
+        // available in init. Default true when key hasn't been set yet.
+        let showOnStartup = UserDefaults.standard.object(forKey: "showPanelOnStartup") as? Bool ?? true
+        if showOnStartup {
+            let panel = FloatingPanelController(coordinator: coord)
+            _panelController = State(initialValue: panel)
+            DispatchQueue.main.async {
+                panel.orderFront(nil)
+            }
+        }
+    }
 
     var body: some Scene {
         // Menubar

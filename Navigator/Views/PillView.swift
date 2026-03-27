@@ -14,15 +14,25 @@ struct PillView: View {
             WaveformView(isActive: coordinator.sessionState == .connected, barCount: 20)
                 .frame(height: 20)
 
+            // Expand
+            Button(action: { coordinator.expandPanel() }) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(.primary.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+
             // Controls
             HStack(spacing: 6) {
                 // Mic toggle
                 Button(action: { coordinator.toggleMute() }) {
                     Image(systemName: coordinator.isMuted ? "mic.slash.fill" : "mic.fill")
                         .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
-                        .background(Circle().fill(.white.opacity(0.1)))
+                        .background(Circle().fill(.primary.opacity(0.1)))
                 }
                 .buttonStyle(.plain)
 

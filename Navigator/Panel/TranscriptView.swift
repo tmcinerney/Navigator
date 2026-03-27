@@ -19,16 +19,16 @@ struct TranscriptView: View {
                             HStack(spacing: 6) {
                                 Text(entry.speaker)
                                     .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(entry.speaker == "Navi" ? .blue.opacity(0.6) : .white.opacity(0.4))
+                                    .foregroundStyle(entry.speaker == "Navi" ? .blue.opacity(0.6) : .secondary)
 
                                 Text(Self.timeFormatter.string(from: entry.time))
                                     .font(.system(size: 9))
-                                    .foregroundStyle(.white.opacity(0.2))
+                                    .foregroundStyle(.tertiary)
                             }
 
                             Text(entry.text)
                                 .font(.system(size: 12))
-                                .foregroundStyle(entry.speaker == "Navi" ? .blue.opacity(0.85) : .white.opacity(0.8))
+                                .foregroundStyle(entry.speaker == "Navi" ? .blue.opacity(0.85) : .primary.opacity(0.8))
                                 .lineSpacing(2)
                                 .textSelection(.enabled)
                         }
