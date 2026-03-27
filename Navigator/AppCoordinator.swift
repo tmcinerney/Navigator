@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 import GeminiLiveClient
 import SwiftUI
@@ -41,6 +42,9 @@ final class AppCoordinator {
     let audioCapture = AudioCapture()
     let audioPlayback = AudioPlayback()
     private var sessionManager: SessionManager?
+    // AIDEV-NOTE: Single shared AVAudioEngine for both capture and playback.
+    // Two separate engines conflict on the same hardware, causing -10877 errors.
+    private var sharedAudioEngine: AVAudioEngine?
 
     // MARK: - Tasks
 
@@ -107,19 +111,25 @@ final class AppCoordinator {
             )
             print("[Navi] WebSocket connected, setup message sent")
 
-            // AIDEV-NOTE: Start playback BEFORE capture. Both use separate AVAudioEngines
-            // sharing the same hardware device. Starting playback first settles the hardware
-            // sample rate (24kHz for Gemini output). Then capture reads the actual hardware
-            // format and creates its converter accordingly. Reversing this order causes the
-            // playback engine to yank the sample rate after capture has already configured
-            // its tap, resulting in -10877 (kAudioUnitErr_NoConnection) and silent I/O.
-            print("[Navi] Starting audio playback...")
-            try audioPlayback.start()
-            print("[Navi] Audio playback started")
+            // AIDEV-NOTE: Single shared AVAudioEngine for both capture and playback.
+            // Using two separate engines caused hardware conflicts (-10877, HALC errors)
+            // because they fought over the same hardware I/O context.
+            let engine = AVAudioEngine()
+            self.sharedAudioEngine = engine
 
-            print("[Navi] Starting audio capture...")
-            try audioCapture.start()
-            print("[Navi] Audio capture started (isCapturing=\(audioCapture.isCapturing))")
+            // Configure playback first (attaches player node)
+            print("[Navi] Configuring audio playback...")
+            audioPlayback.start(engine: engine)
+
+            // Configure capture (installs input tap, creates converter)
+            print("[Navi] Configuring audio capture...")
+            try audioCapture.start(engine: engine)
+
+            // Start the single engine — drives both capture and playback
+            print("[Navi] Starting shared audio engine...")
+            try engine.start()
+            audioPlayback.play()
+            print("[Navi] Audio engine running (capture + playback)")
 
             sessionState = .connected
             print("[Navi] Session fully connected")
@@ -149,6 +159,8 @@ final class AppCoordinator {
 
         audioCapture.stop()
         audioPlayback.stop()
+        sharedAudioEngine?.stop()
+        sharedAudioEngine = nil
         await sessionManager?.stop()
         sessionManager = nil
         sessionState = .disconnected

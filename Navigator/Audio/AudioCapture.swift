@@ -5,10 +5,14 @@ import GeminiLiveClient
 
 /// Captures microphone audio, downsamples to 16kHz mono Int16 PCM,
 /// and delivers chunks via an async stream.
+///
+/// AIDEV-NOTE: Does NOT own the AVAudioEngine. The engine is shared with
+/// AudioPlayback and managed by AppCoordinator. This class only installs/
+/// removes the input tap and manages the async chunk stream.
 @Observable
 final class AudioCapture {
 
-    private var audioEngine: AVAudioEngine?
+    private weak var audioEngine: AVAudioEngine?
     private var chunkContinuation: AsyncStream<Data>.Continuation?
     // AIDEV-NOTE: audioChunks stream is created in start() to ensure the continuation
     // exists before the audio tap is installed. Creating it lazily in a computed property
@@ -18,23 +22,19 @@ final class AudioCapture {
     /// Whether the mic is currently capturing.
     private(set) var isCapturing = false
 
-    /// Start capturing audio from the default microphone.
-    func start() throws {
+    /// Configure and install the input tap on the shared engine.
+    /// The engine must NOT be started yet — caller starts it after both
+    /// capture and playback are configured.
+    func start(engine: AVAudioEngine) throws {
         guard !isCapturing else { return }
 
         // Create fresh stream and continuation for this capture session
         let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(10))
         self.audioChunks = stream
         self.chunkContinuation = continuation
+        self.audioEngine = engine
 
-        let engine = AVAudioEngine()
         let inputNode = engine.inputNode
-
-        // AIDEV-NOTE: Voice processing (AEC) requires capture and playback on the
-        // same AVAudioEngine. Since we use separate engines, AEC is not feasible here.
-        // Instead, AppCoordinator suppresses mic sending during Navi's turn to prevent
-        // echo-triggered barge-in. Phase 4+ can revisit with a single-engine approach.
-
         let inputFormat = inputNode.outputFormat(forBus: 0)
 
         print("[AudioCapture] Input format: sampleRate=\(inputFormat.sampleRate), channels=\(inputFormat.channelCount), bitsPerChannel=\(inputFormat.streamDescription.pointee.mBitsPerChannel)")
@@ -110,16 +110,14 @@ final class AudioCapture {
             }
         }
 
-        try engine.start()
-        print("[AudioCapture] Engine started successfully")
-        self.audioEngine = engine
         isCapturing = true
+        print("[AudioCapture] Tap installed, ready for engine start")
     }
 
-    /// Stop capturing audio.
+    /// Remove the input tap and finish the chunk stream.
+    /// Does NOT stop the shared engine — caller handles that.
     func stop() {
         audioEngine?.inputNode.removeTap(onBus: 0)
-        audioEngine?.stop()
         audioEngine = nil
         isCapturing = false
         chunkContinuation?.finish()

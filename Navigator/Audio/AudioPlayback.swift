@@ -3,12 +3,16 @@ import Foundation
 
 /// Plays PCM audio chunks (24kHz mono Int16) received from the Gemini Live API.
 /// Supports barge-in by flushing the playback queue.
+///
+/// AIDEV-NOTE: Does NOT own the AVAudioEngine. The engine is shared with
+/// AudioCapture and managed by AppCoordinator. This class only attaches/
+/// detaches the player node.
 @Observable
 final class AudioPlayback {
 
-    private var audioEngine: AVAudioEngine?
+    private weak var audioEngine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
-    private let playbackFormat: AVAudioFormat
+    let playbackFormat: AVAudioFormat
 
     /// Whether audio is currently playing.
     private(set) var isPlaying = false
@@ -23,19 +27,22 @@ final class AudioPlayback {
         )!
     }
 
-    /// Start the playback engine.
-    func start() throws {
-        let engine = AVAudioEngine()
+    /// Attach the player node to the shared engine.
+    /// The engine must NOT be started yet — caller starts it after both
+    /// capture and playback are configured.
+    func start(engine: AVAudioEngine) {
         let player = AVAudioPlayerNode()
-
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playbackFormat)
 
-        try engine.start()
-        player.play()
-
         self.audioEngine = engine
         self.playerNode = player
+        print("[AudioPlayback] Player attached to shared engine")
+    }
+
+    /// Begin playback (call after engine is started).
+    func play() {
+        playerNode?.play()
     }
 
     /// Schedule a PCM audio chunk for playback.
@@ -75,10 +82,12 @@ final class AudioPlayback {
         isPlaying = false
     }
 
-    /// Stop the playback engine entirely.
+    /// Detach the player node. Does NOT stop the shared engine.
     func stop() {
         playerNode?.stop()
-        audioEngine?.stop()
+        if let player = playerNode, let engine = audioEngine {
+            engine.detach(player)
+        }
         playerNode = nil
         audioEngine = nil
         isPlaying = false
