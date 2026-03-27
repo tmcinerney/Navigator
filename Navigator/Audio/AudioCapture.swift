@@ -10,25 +10,43 @@ final class AudioCapture {
 
     private var audioEngine: AVAudioEngine?
     private var chunkContinuation: AsyncStream<Data>.Continuation?
+    // AIDEV-NOTE: audioChunks stream is created in start() to ensure the continuation
+    // exists before the audio tap is installed. Creating it lazily in a computed property
+    // caused a race where the tap captured a nil continuation.
+    private(set) var audioChunks: AsyncStream<Data> = AsyncStream { _ in }
 
     /// Whether the mic is currently capturing.
     private(set) var isCapturing = false
-
-    /// Stream of PCM audio chunks (Int16, 16kHz, mono).
-    /// Each chunk is approximately 100ms of audio.
-    var audioChunks: AsyncStream<Data> {
-        AsyncStream { continuation in
-            self.chunkContinuation = continuation
-        }
-    }
 
     /// Start capturing audio from the default microphone.
     func start() throws {
         guard !isCapturing else { return }
 
+        // Create fresh stream and continuation for this capture session
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(10))
+        self.audioChunks = stream
+        self.chunkContinuation = continuation
+
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
+
+        // AIDEV-NOTE: Voice processing (AEC) requires capture and playback on the
+        // same AVAudioEngine. Since we use separate engines, AEC is not feasible here.
+        // Instead, AppCoordinator suppresses mic sending during Navi's turn to prevent
+        // echo-triggered barge-in. Phase 4+ can revisit with a single-engine approach.
+
         let inputFormat = inputNode.outputFormat(forBus: 0)
+
+        print("[AudioCapture] Input format: sampleRate=\(inputFormat.sampleRate), channels=\(inputFormat.channelCount), bitsPerChannel=\(inputFormat.streamDescription.pointee.mBitsPerChannel)")
+
+        // Validate input format — outputFormat(forBus:0) can return an invalid
+        // format (0 channels, 0 sample rate) if the mic isn't accessible.
+        guard inputFormat.channelCount > 0, inputFormat.sampleRate > 0 else {
+            throw GeminiLiveError.unknown(
+                "Invalid input format (channels=\(inputFormat.channelCount), sampleRate=\(inputFormat.sampleRate)). "
+                + "Microphone may not be accessible — check System Settings > Privacy > Microphone."
+            )
+        }
 
         // Target format: 16kHz, mono, Float32 (we convert to Int16 after)
         guard let targetFormat = AVAudioFormat(
@@ -42,13 +60,15 @@ final class AudioCapture {
 
         // Use AVAudioConverter for high-quality resampling
         guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            throw GeminiLiveError.unknown("Failed to create audio converter")
+            throw GeminiLiveError.unknown("Failed to create audio converter from \(inputFormat) to \(targetFormat)")
         }
+
+        print("[AudioCapture] Converter created: \(inputFormat.sampleRate)Hz → 16000Hz")
 
         // Buffer size: ~100ms at 16kHz = 1600 frames
         let targetFrameCount: AVAudioFrameCount = 1600
-        let continuation = self.chunkContinuation
 
+        var chunkCount = 0
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { buffer, _ in
             guard let convertedBuffer = AVAudioPCMBuffer(
                 pcmFormat: targetFormat,
@@ -83,10 +103,15 @@ final class AudioCapture {
                 })
             }
 
-            continuation?.yield(data)
+            continuation.yield(data)
+            chunkCount += 1
+            if chunkCount <= 5 || chunkCount % 100 == 0 {
+                print("[AudioCapture] Chunk #\(chunkCount): \(data.count) bytes (\(frameCount) frames)")
+            }
         }
 
         try engine.start()
+        print("[AudioCapture] Engine started successfully")
         self.audioEngine = engine
         isCapturing = true
     }

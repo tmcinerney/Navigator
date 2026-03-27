@@ -8,13 +8,13 @@ final class EventHandlerTests: XCTestCase {
     func testParsesAudioOutput() {
         let json = """
         {
-            "server_content": {
-                "model_turn": {
+            "serverContent": {
+                "modelTurn": {
                     "parts": [
                         {
-                            "inline_data": {
+                            "inlineData": {
                                 "data": "AQIDBA==",
-                                "mime_type": "audio/pcm"
+                                "mimeType": "audio/pcm"
                             }
                         }
                     ]
@@ -36,8 +36,8 @@ final class EventHandlerTests: XCTestCase {
     func testParsesInputTranscription() {
         let json = """
         {
-            "server_content": {
-                "input_transcription": {
+            "serverContent": {
+                "inputTranscription": {
                     "text": "Hello Navi, can you help me?"
                 }
             }
@@ -57,8 +57,8 @@ final class EventHandlerTests: XCTestCase {
     func testParsesOutputTranscription() {
         let json = """
         {
-            "server_content": {
-                "output_transcription": {
+            "serverContent": {
+                "outputTranscription": {
                     "text": "Sure, I can see your screen."
                 }
             }
@@ -77,7 +77,7 @@ final class EventHandlerTests: XCTestCase {
 
     func testParsesTurnComplete() {
         let json = """
-        { "server_content": { "turn_complete": true } }
+        { "serverContent": { "turnComplete": true } }
         """
 
         let events = handler.parse(json)
@@ -92,7 +92,7 @@ final class EventHandlerTests: XCTestCase {
 
     func testParsesInterrupted() {
         let json = """
-        { "server_content": { "interrupted": true } }
+        { "serverContent": { "interrupted": true } }
         """
 
         let events = handler.parse(json)
@@ -107,7 +107,7 @@ final class EventHandlerTests: XCTestCase {
 
     func testParsesGoAway() {
         let json = """
-        { "go_away": { "time_left": "30s" } }
+        { "goAway": { "timeLeft": "30s" } }
         """
 
         let events = handler.parse(json)
@@ -123,12 +123,12 @@ final class EventHandlerTests: XCTestCase {
     func testParsesMultipleEventsFromOneMessage() {
         let json = """
         {
-            "server_content": {
-                "model_turn": {
-                    "parts": [{ "inline_data": { "data": "AQID", "mime_type": "audio/pcm" } }]
+            "serverContent": {
+                "modelTurn": {
+                    "parts": [{ "inlineData": { "data": "AQID", "mimeType": "audio/pcm" } }]
                 },
-                "output_transcription": { "text": "Hello" },
-                "turn_complete": true
+                "outputTranscription": { "text": "Hello" },
+                "turnComplete": true
             }
         }
         """
@@ -150,7 +150,7 @@ final class EventHandlerTests: XCTestCase {
 
     func testEmptyTranscriptionIsIgnored() {
         let json = """
-        { "server_content": { "input_transcription": { "text": "" } } }
+        { "serverContent": { "inputTranscription": { "text": "" } } }
         """
 
         let events = handler.parse(json)

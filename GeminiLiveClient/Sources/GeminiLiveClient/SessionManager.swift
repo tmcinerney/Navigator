@@ -64,7 +64,9 @@ public actor SessionManager {
             )
         )
 
+        print("[SessionManager] Sending setup message...")
         try await transport.send(setup)
+        print("[SessionManager] Setup sent, starting message processing")
         sessionStartTime = Date()
 
         // Start processing incoming messages
@@ -105,10 +107,12 @@ public actor SessionManager {
                 switch result {
                 case .success(let jsonString):
                     let events = self.eventHandler.parse(jsonString)
+                    print("[SessionManager] Parsed \(events.count) event(s) from message")
                     for event in events {
                         self.eventContinuation.yield(event)
                     }
                 case .failure(let error):
+                    print("[SessionManager] Message processing error: \(error.localizedDescription)")
                     self.eventContinuation.yield(
                         .error(.connectionFailed(error.localizedDescription))
                     )

@@ -35,14 +35,7 @@ public struct SetupConfig: Codable, Sendable {
         self.outputAudioTranscription = outputAudioTranscription
     }
 
-    enum CodingKeys: String, CodingKey {
-        case model
-        case generationConfig = "generation_config"
-        case systemInstruction = "system_instruction"
-        case realtimeInputConfig = "realtime_input_config"
-        case inputAudioTranscription = "input_audio_transcription"
-        case outputAudioTranscription = "output_audio_transcription"
-    }
+    // AIDEV-NOTE: No CodingKeys needed — Gemini API uses camelCase which matches Swift property names
 }
 
 public struct GenerationConfig: Codable, Sendable {
@@ -54,10 +47,7 @@ public struct GenerationConfig: Codable, Sendable {
         self.speechConfig = speechConfig
     }
 
-    enum CodingKeys: String, CodingKey {
-        case responseModalities = "response_modalities"
-        case speechConfig = "speech_config"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct SpeechConfig: Codable, Sendable {
@@ -67,9 +57,7 @@ public struct SpeechConfig: Codable, Sendable {
         self.voiceConfig = voiceConfig
     }
 
-    enum CodingKeys: String, CodingKey {
-        case voiceConfig = "voice_config"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct VoiceConfig: Codable, Sendable {
@@ -79,9 +67,7 @@ public struct VoiceConfig: Codable, Sendable {
         self.prebuiltVoiceConfig = prebuiltVoiceConfig
     }
 
-    enum CodingKeys: String, CodingKey {
-        case prebuiltVoiceConfig = "prebuilt_voice_config"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct PrebuiltVoiceConfig: Codable, Sendable {
@@ -91,9 +77,7 @@ public struct PrebuiltVoiceConfig: Codable, Sendable {
         self.voiceName = voiceName
     }
 
-    enum CodingKeys: String, CodingKey {
-        case voiceName = "voice_name"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct ContentMessage: Codable, Sendable {
@@ -119,9 +103,7 @@ public struct RealtimeInputConfig: Codable, Sendable {
         self.turnCoverage = turnCoverage
     }
 
-    enum CodingKeys: String, CodingKey {
-        case turnCoverage = "turn_coverage"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct TranscriptionConfig: Codable, Sendable {

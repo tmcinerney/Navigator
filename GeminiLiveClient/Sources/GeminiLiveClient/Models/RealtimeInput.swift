@@ -15,9 +15,7 @@ public struct RealtimeAudioInput: Codable, Sendable {
         )
     }
 
-    enum CodingKeys: String, CodingKey {
-        case realtimeInput = "realtime_input"
-    }
+    // AIDEV-NOTE: No CodingKeys — Gemini API uses camelCase which matches Swift property names
 }
 
 /// Wrapper for sending video/image data to the Gemini Live API.
@@ -33,9 +31,7 @@ public struct RealtimeVideoInput: Codable, Sendable {
         )
     }
 
-    enum CodingKeys: String, CodingKey {
-        case realtimeInput = "realtime_input"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct RealtimeInputPayload: Codable, Sendable {
@@ -50,8 +46,5 @@ public struct BlobData: Codable, Sendable {
     public let data: String // base64 encoded
     public let mimeType: String
 
-    enum CodingKeys: String, CodingKey {
-        case data
-        case mimeType = "mime_type"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }

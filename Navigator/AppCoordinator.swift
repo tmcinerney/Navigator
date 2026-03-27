@@ -21,6 +21,12 @@ final class AppCoordinator {
     private(set) var transcript: [(speaker: String, text: String, time: Date)] = []
     private(set) var audioLevel: Float = 0.0
 
+    // AIDEV-NOTE: Suppresses mic audio sending while Navi is speaking to prevent
+    // echo-triggered barge-in. Without AEC (which requires a single AVAudioEngine
+    // for both capture and playback), the mic picks up Navi's speaker output and
+    // Gemini interprets it as user speech, cutting off responses mid-sentence.
+    private var isNaviSpeaking = false
+
     // MARK: - Components
 
     let authProvider = AuthProvider()
@@ -49,10 +55,12 @@ final class AppCoordinator {
     /// Start a voice session with Gemini.
     func startSession() async {
         guard let apiKey = authProvider.apiKey, !apiKey.isEmpty else {
+            print("[Navi] ERROR: No API key configured")
             sessionState = .error("No API key configured")
             return
         }
 
+        print("[Navi] Starting session...")
         sessionState = .connecting
         transcript = []
 
@@ -60,16 +68,24 @@ final class AppCoordinator {
         self.sessionManager = manager
 
         do {
+            print("[Navi] Connecting to Gemini Live API...")
             try await manager.start(
                 apiKey: apiKey,
                 systemInstruction: defaultSystemInstruction
             )
+            print("[Navi] WebSocket connected, setup message sent")
 
             // Start audio capture
+            print("[Navi] Starting audio capture...")
             try audioCapture.start()
+            print("[Navi] Audio capture started (isCapturing=\(audioCapture.isCapturing))")
+
+            print("[Navi] Starting audio playback...")
             try audioPlayback.start()
+            print("[Navi] Audio playback started")
 
             sessionState = .connected
+            print("[Navi] Session fully connected")
 
             // Start sending mic audio to Gemini
             startAudioSendLoop(manager: manager)
@@ -78,6 +94,7 @@ final class AppCoordinator {
             startEventProcessing(manager: manager)
 
         } catch {
+            print("[Navi] ERROR: Session start failed: \(error)")
             sessionState = .error(error.localizedDescription)
         }
     }
@@ -109,45 +126,77 @@ final class AppCoordinator {
 
     private func startAudioSendLoop(manager: SessionManager) {
         audioSendTask = Task {
+            var sendCount = 0
+            var suppressCount = 0
+            print("[Navi] Audio send loop started, waiting for chunks...")
             for await chunk in audioCapture.audioChunks {
                 guard !Task.isCancelled else { break }
+
+                // Skip sending while Navi is speaking to prevent echo barge-in
+                if isNaviSpeaking {
+                    suppressCount += 1
+                    if suppressCount == 1 || suppressCount % 100 == 0 {
+                        print("[Navi] Suppressed chunk #\(suppressCount) (Navi speaking)")
+                    }
+                    continue
+                }
+                if suppressCount > 0 {
+                    print("[Navi] Mic resumed after suppressing \(suppressCount) chunks")
+                    suppressCount = 0
+                }
+
                 try? await manager.sendAudio(chunk)
+                sendCount += 1
+                if sendCount <= 3 || sendCount % 100 == 0 {
+                    print("[Navi] Sent audio chunk #\(sendCount): \(chunk.count) bytes")
+                }
             }
+            print("[Navi] Audio send loop ended")
         }
     }
 
     private func startEventProcessing(manager: SessionManager) {
         eventProcessTask = Task {
+            print("[Navi] Event processing loop started, waiting for events...")
             let events = await manager.events
             for await event in events {
                 guard !Task.isCancelled else { break }
                 await handleEvent(event)
             }
+            print("[Navi] Event processing loop ended")
         }
     }
 
     private func handleEvent(_ event: GeminiEvent) async {
         switch event {
         case .audioOutput(let data):
+            print("[Navi] Received audio output: \(data.count) bytes")
+            isNaviSpeaking = true
             audioPlayback.schedule(data)
 
         case .inputTranscription(let text):
+            print("[Navi] You: \(text)")
             transcript.append((speaker: "You", text: text, time: Date()))
 
         case .outputTranscription(let text):
+            print("[Navi] Navi: \(text)")
             transcript.append((speaker: "Navi", text: text, time: Date()))
 
         case .turnComplete:
-            break // Could update UI state if needed
+            print("[Navi] Turn complete")
+            isNaviSpeaking = false
 
         case .interrupted:
+            print("[Navi] Barge-in: flushing playback")
+            isNaviSpeaking = false
             audioPlayback.flush()
 
-        case .goAway:
+        case .goAway(let timeLeft):
             // AIDEV-TODO: Phase 4 will handle session rotation here.
-            break
+            print("[Navi] GoAway received, time left: \(timeLeft ?? "unknown")")
 
         case .error(let error):
+            print("[Navi] Event error: \(error.localizedDescription)")
             sessionState = .error(error.localizedDescription)
         }
     }

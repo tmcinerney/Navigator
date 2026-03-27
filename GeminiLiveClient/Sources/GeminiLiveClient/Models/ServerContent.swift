@@ -11,13 +11,7 @@ public struct ServerResponse: Codable, Sendable {
     public let sessionResumptionUpdate: SessionResumptionData?
     public let setupComplete: SetupCompleteData?
 
-    enum CodingKeys: String, CodingKey {
-        case serverContent = "server_content"
-        case toolCall = "tool_call"
-        case goAway = "go_away"
-        case sessionResumptionUpdate = "session_resumption_update"
-        case setupComplete = "setup_complete"
-    }
+    // AIDEV-NOTE: No CodingKeys — Gemini API uses camelCase which matches Swift property names
 }
 
 public struct SetupCompleteData: Codable, Sendable {}
@@ -29,13 +23,7 @@ public struct ServerContentData: Codable, Sendable {
     public let turnComplete: Bool?
     public let interrupted: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case modelTurn = "model_turn"
-        case inputTranscription = "input_transcription"
-        case outputTranscription = "output_transcription"
-        case turnComplete = "turn_complete"
-        case interrupted
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct ModelTurn: Codable, Sendable {
@@ -46,20 +34,14 @@ public struct ModelPart: Codable, Sendable {
     public let text: String?
     public let inlineData: InlineData?
 
-    enum CodingKeys: String, CodingKey {
-        case text
-        case inlineData = "inline_data"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct InlineData: Codable, Sendable {
     public let data: String // base64 encoded PCM audio
     public let mimeType: String?
 
-    enum CodingKeys: String, CodingKey {
-        case data
-        case mimeType = "mime_type"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct TranscriptionData: Codable, Sendable {
@@ -69,9 +51,7 @@ public struct TranscriptionData: Codable, Sendable {
 public struct GoAwayData: Codable, Sendable {
     public let timeLeft: String?
 
-    enum CodingKeys: String, CodingKey {
-        case timeLeft = "time_left"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct SessionResumptionData: Codable, Sendable {
@@ -81,9 +61,7 @@ public struct SessionResumptionData: Codable, Sendable {
 public struct ToolCallData: Codable, Sendable {
     public let functionCalls: [FunctionCall]?
 
-    enum CodingKeys: String, CodingKey {
-        case functionCalls = "function_calls"
-    }
+    // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
 public struct FunctionCall: Codable, Sendable {

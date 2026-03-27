@@ -51,10 +51,12 @@ struct NavigatorApp: App {
         Window("Navi", id: "pill") {
             PillView(coordinator: coordinator)
                 .padding(0)
+                .onOpenURL { _ in } // keeps window alive
         }
         .windowStyle(.plain)
         .windowResizability(.contentSize)
         .defaultPosition(.topTrailing)
+        .defaultLaunchBehavior(.presented)
     }
 
     private var statusText: String {

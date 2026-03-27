@@ -38,8 +38,8 @@ final class ModelsTests: XCTestCase {
         let setupDict = json["setup"] as! [String: Any]
         XCTAssertEqual(setupDict["model"] as? String, "models/gemini-3.1-flash-live-preview")
 
-        let genConfig = setupDict["generation_config"] as! [String: Any]
-        XCTAssertEqual(genConfig["response_modalities"] as? [String], ["AUDIO"])
+        let genConfig = setupDict["generationConfig"] as! [String: Any]
+        XCTAssertEqual(genConfig["responseModalities"] as? [String], ["AUDIO"])
     }
 
     // MARK: - Audio Input Encoding
@@ -52,9 +52,9 @@ final class ModelsTests: XCTestCase {
         let data = try encoder.encode(input)
         let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
 
-        let realtimeInput = json["realtime_input"] as! [String: Any]
+        let realtimeInput = json["realtimeInput"] as! [String: Any]
         let audio = realtimeInput["audio"] as! [String: Any]
-        XCTAssertEqual(audio["mime_type"] as? String, "audio/pcm;rate=16000")
+        XCTAssertEqual(audio["mimeType"] as? String, "audio/pcm;rate=16000")
         XCTAssertEqual(audio["data"] as? String, pcmData.base64EncodedString())
     }
 
@@ -63,13 +63,13 @@ final class ModelsTests: XCTestCase {
     func testServerContentWithAudioDecodes() throws {
         let json = """
         {
-            "server_content": {
-                "model_turn": {
+            "serverContent": {
+                "modelTurn": {
                     "parts": [
                         {
-                            "inline_data": {
+                            "inlineData": {
                                 "data": "AQIDBA==",
-                                "mime_type": "audio/pcm"
+                                "mimeType": "audio/pcm"
                             }
                         }
                     ]
@@ -90,8 +90,8 @@ final class ModelsTests: XCTestCase {
     func testServerContentWithTranscriptionDecodes() throws {
         let json = """
         {
-            "server_content": {
-                "input_transcription": {
+            "serverContent": {
+                "inputTranscription": {
                     "text": "Hello Navi"
                 }
             }
@@ -105,8 +105,8 @@ final class ModelsTests: XCTestCase {
     func testServerContentTurnCompleteDecodes() throws {
         let json = """
         {
-            "server_content": {
-                "turn_complete": true
+            "serverContent": {
+                "turnComplete": true
             }
         }
         """.data(using: .utf8)!
@@ -118,7 +118,7 @@ final class ModelsTests: XCTestCase {
     func testServerContentInterruptedDecodes() throws {
         let json = """
         {
-            "server_content": {
+            "serverContent": {
                 "interrupted": true
             }
         }
@@ -131,8 +131,8 @@ final class ModelsTests: XCTestCase {
     func testGoAwayDecodes() throws {
         let json = """
         {
-            "go_away": {
-                "time_left": "30s"
+            "goAway": {
+                "timeLeft": "30s"
             }
         }
         """.data(using: .utf8)!
@@ -145,7 +145,7 @@ final class ModelsTests: XCTestCase {
     func testSetupCompleteDecodes() throws {
         let json = """
         {
-            "setup_complete": {}
+            "setupComplete": {}
         }
         """.data(using: .utf8)!
 

@@ -42,6 +42,7 @@ public actor WebSocketTransport {
 
         webSocketTask = session.webSocketTask(with: request)
         webSocketTask?.resume()
+        print("[WebSocket] Connection initiated to Gemini Live API")
 
         stateContinuation.yield(.connected)
         startReceiveLoop()
@@ -76,6 +77,11 @@ public actor WebSocketTransport {
         guard let jsonString = String(data: data, encoding: .utf8) else {
             throw GeminiLiveError.connectionFailed("Failed to encode message")
         }
+        if data.count < 500 {
+            print("[WebSocket] Sending: \(jsonString.prefix(200))")
+        } else {
+            print("[WebSocket] Sending \(data.count) bytes")
+        }
         try await webSocketTask?.send(.string(jsonString))
     }
 
@@ -103,15 +109,18 @@ public actor WebSocketTransport {
                     let message = try await task.receive()
                     switch message {
                     case .string(let text):
+                        print("[WebSocket] Received: \(text.prefix(200))")
                         self.messageContinuation.yield(.success(text))
                     case .data(let data):
                         if let text = String(data: data, encoding: .utf8) {
+                            print("[WebSocket] Received data: \(text.prefix(200))")
                             self.messageContinuation.yield(.success(text))
                         }
                     @unknown default:
                         break
                     }
                 } catch {
+                    print("[WebSocket] Receive error: \(error.localizedDescription)")
                     self.stateContinuation.yield(.disconnectedWithError(error.localizedDescription))
                     self.messageContinuation.yield(.failure(error))
                     break
