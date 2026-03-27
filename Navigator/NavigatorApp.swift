@@ -9,11 +9,25 @@ struct NavigatorApp: App {
 
     init() {
         let coord = AppCoordinator()
-        _coordinator = State(initialValue: coord)
 
         // AIDEV-NOTE: Read directly from UserDefaults since @AppStorage isn't
         // available in init. Default true when key hasn't been set yet.
-        let showOnStartup = UserDefaults.standard.object(forKey: "showPanelOnStartup") as? Bool ?? true
+        let defaults = UserDefaults.standard
+
+        // Apply default panel state from settings
+        let defaultState = defaults.string(forKey: "defaultPanelState") ?? "pill"
+        let transcriptOn = defaults.bool(forKey: "defaultTranscriptOn")
+        coord.isTranscriptVisible = transcriptOn
+        switch defaultState {
+        case "expanded":
+            coord.panelState = transcriptOn ? .expandedWithTranscript : .expanded
+        default:
+            coord.panelState = .pill
+        }
+
+        _coordinator = State(initialValue: coord)
+
+        let showOnStartup = defaults.object(forKey: "showPanelOnStartup") as? Bool ?? true
         if showOnStartup {
             let panel = FloatingPanelController(coordinator: coord)
             _panelController = State(initialValue: panel)
@@ -27,60 +41,35 @@ struct NavigatorApp: App {
         // Menubar
         MenuBarExtra("Navigator", systemImage: "waveform.circle") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Navi")
-                    .font(.headline)
-
-                Divider()
-
-                if coordinator.authProvider.isAuthenticated {
-                    Text("Status: \(statusText)")
-                        .font(.caption)
-
-                    Button(coordinator.sessionState == .connected ? "Stop Session" : "Start Session") {
-                        Task {
-                            if coordinator.sessionState == .connected {
-                                await coordinator.stopSession()
-                            } else {
-                                await coordinator.startSession()
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Button(coordinator.isMuted ? "Unmute Mic" : "Mute Mic") {
-                        coordinator.toggleMute()
-                    }
-                } else {
-                    Text("No API key configured")
+                HStack {
+                    Text("Navi")
+                        .font(.headline)
+                    Spacer()
+                    Text(statusText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 Divider()
 
-                Button("Show Panel") {
+                Button(panelController != nil ? "Show Panel" : "Open Panel") {
                     showPanel()
                 }
+                .keyboardShortcut("p")
 
                 SettingsLink {
                     Text("Settings...")
                 }
                 .simultaneousGesture(TapGesture().onEnded {
-                    // Bring the app to the front so the settings window is visible
-                    // even if it's already open behind other windows
                     NSApp.activate(ignoringOtherApps: true)
                 })
 
-                Button("Set API Key...") {
-                    promptForAPIKey()
-                }
-
                 Divider()
 
-                Button("Quit") {
+                Button("Quit Navi") {
                     NSApplication.shared.terminate(nil)
                 }
+                .keyboardShortcut("q")
             }
             .padding(8)
         }
@@ -108,21 +97,5 @@ struct NavigatorApp: App {
         panelController?.orderFront(nil)
     }
 
-    private func promptForAPIKey() {
-        let alert = NSAlert()
-        alert.messageText = "Enter Gemini API Key"
-        alert.informativeText = "Your key will be stored securely in the macOS Keychain."
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
 
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        input.placeholderString = "AI..."
-        input.stringValue = coordinator.authProvider.apiKey ?? ""
-        alert.accessoryView = input
-
-        if alert.runModal() == .alertFirstButtonReturn {
-            coordinator.authProvider.setAPIKey(input.stringValue)
-        }
-    }
 }

@@ -259,6 +259,10 @@ final class AppCoordinator {
         case .error(let error):
             print("[Navi] Event error: \(error.localizedDescription)")
             sessionState = .error(error.localizedDescription)
+            // Clean up so the user can start a fresh session
+            await stopSession()
+            // Restore the error state (stopSession sets .disconnected)
+            sessionState = .error(error.localizedDescription)
         }
     }
 }
