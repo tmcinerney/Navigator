@@ -4,9 +4,10 @@ import SwiftUI
 struct NavigatorApp: App {
 
     @State private var coordinator = AppCoordinator()
+    @State private var panelController: FloatingPanelController?
 
     var body: some Scene {
-        // Menubar icon
+        // Menubar
         MenuBarExtra("Navigator", systemImage: "waveform.circle") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Navi")
@@ -27,6 +28,12 @@ struct NavigatorApp: App {
                             }
                         }
                     }
+
+                    Divider()
+
+                    Button(coordinator.audioCapture.isCapturing ? "Mute Mic" : "Unmute Mic") {
+                        coordinator.toggleMute()
+                    }
                 } else {
                     Text("No API key configured")
                         .font(.caption)
@@ -35,9 +42,19 @@ struct NavigatorApp: App {
 
                 Divider()
 
+                Button("Show Panel") {
+                    showPanel()
+                }
+
+                Button("Settings...") {
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                }
+
                 Button("Set API Key...") {
                     promptForAPIKey()
                 }
+
+                Divider()
 
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
@@ -47,16 +64,10 @@ struct NavigatorApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        // Floating pill window
-        Window("Navi", id: "pill") {
-            PillView(coordinator: coordinator)
-                .padding(0)
-                .onOpenURL { _ in } // keeps window alive
+        // Settings window
+        Settings {
+            SettingsView(coordinator: coordinator)
         }
-        .windowStyle(.plain)
-        .windowResizability(.contentSize)
-        .defaultPosition(.topTrailing)
-        .defaultLaunchBehavior(.presented)
     }
 
     private var statusText: String {
@@ -66,6 +77,13 @@ struct NavigatorApp: App {
         case .connected: return "Connected"
         case .error(let msg): return "Error: \(msg)"
         }
+    }
+
+    private func showPanel() {
+        if panelController == nil {
+            panelController = FloatingPanelController(coordinator: coordinator)
+        }
+        panelController?.orderFront(nil)
     }
 
     private func promptForAPIKey() {
