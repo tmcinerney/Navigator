@@ -76,11 +76,19 @@ final class AppCoordinator {
         let manager = SessionManager()
         self.sessionManager = manager
 
+        // Read settings from UserDefaults (@AppStorage writes here)
+        let voiceName = UserDefaults.standard.string(forKey: "selectedVoice") ?? "Puck"
+        let customInstruction = UserDefaults.standard.string(forKey: "systemInstruction")
+        let systemInstruction = (customInstruction?.isEmpty ?? true)
+            ? defaultSystemInstruction
+            : customInstruction!
+
         do {
-            print("[Navi] Connecting to Gemini Live API...")
+            print("[Navi] Connecting to Gemini Live API (voice: \(voiceName))...")
             try await manager.start(
                 apiKey: apiKey,
-                systemInstruction: defaultSystemInstruction
+                voiceName: voiceName,
+                systemInstruction: systemInstruction
             )
             print("[Navi] WebSocket connected, setup message sent")
 
