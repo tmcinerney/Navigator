@@ -113,13 +113,19 @@ struct ExpandedView: View {
 
             Spacer()
 
-            // Stop
+            // Stop / Start toggle
             ControlButton(
-                systemName: "stop.fill",
+                systemName: coordinator.sessionState == .connected ? "stop.fill" : "play.fill",
                 isActive: true,
-                activeColor: .red,
+                activeColor: coordinator.sessionState == .connected ? .red : .green,
                 action: {
-                    Task { await coordinator.stopSession() }
+                    Task {
+                        if coordinator.sessionState == .connected {
+                            await coordinator.stopSession()
+                        } else {
+                            await coordinator.startSession()
+                        }
+                    }
                 }
             )
         }

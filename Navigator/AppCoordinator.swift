@@ -62,10 +62,25 @@ final class AppCoordinator {
 
     /// Start a voice session with Gemini.
     func startSession() async {
+        // Guard against starting while already connected or mid-connect
+        if case .connected = sessionState {
+            print("[Navi] Ignoring startSession — already connected")
+            return
+        }
+        if case .connecting = sessionState {
+            print("[Navi] Ignoring startSession — already connecting")
+            return
+        }
+
         guard let apiKey = authProvider.apiKey, !apiKey.isEmpty else {
             print("[Navi] ERROR: No API key configured")
             sessionState = .error("No API key configured")
             return
+        }
+
+        // If there's an existing session (e.g. error state), clean it up first
+        if sessionManager != nil {
+            await stopSession()
         }
 
         print("[Navi] Starting session...")
