@@ -1,0 +1,163 @@
+<h2>Floating Panel — Native macOS Concept</h2>
+<p class="subtitle">Always-on-top companion panel with vibrancy and native controls</p>
+
+<div class="cards">
+  <div class="card" data-choice="compact" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div style="background: linear-gradient(135deg, rgba(30,30,30,0.85), rgba(45,45,45,0.75)); backdrop-filter: blur(20px); border-radius: 14px; padding: 16px; width: 280px; margin: 0 auto; border: 1px solid rgba(255,255,255,0.1); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro', system-ui;">
+        <!-- Title bar -->
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+          <div style="display: flex; gap: 6px;">
+            <div style="width: 10px; height: 10px; border-radius: 50%; background: #ff5f57;"></div>
+            <div style="width: 10px; height: 10px; border-radius: 50%; background: #febc2e;"></div>
+            <div style="width: 10px; height: 10px; border-radius: 50%; background: #28c840;"></div>
+          </div>
+          <span style="color: rgba(255,255,255,0.5); font-size: 11px; font-weight: 500;">Navigator</span>
+          <div style="width: 50px;"></div>
+        </div>
+        <!-- Waveform area -->
+        <div style="background: rgba(0,0,0,0.3); border-radius: 10px; padding: 12px; margin-bottom: 10px;">
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+            <div style="width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 6px #34d399;"></div>
+            <span style="color: #34d399; font-size: 11px; font-weight: 500;">Listening</span>
+          </div>
+          <div style="display: flex; align-items: end; gap: 2px; height: 32px; justify-content: center;">
+            <div style="width: 3px; height: 8px; background: #34d399; border-radius: 2px; opacity: 0.6;"></div>
+            <div style="width: 3px; height: 16px; background: #34d399; border-radius: 2px; opacity: 0.7;"></div>
+            <div style="width: 3px; height: 24px; background: #34d399; border-radius: 2px; opacity: 0.8;"></div>
+            <div style="width: 3px; height: 32px; background: #34d399; border-radius: 2px;"></div>
+            <div style="width: 3px; height: 20px; background: #34d399; border-radius: 2px; opacity: 0.7;"></div>
+            <div style="width: 3px; height: 28px; background: #34d399; border-radius: 2px; opacity: 0.9;"></div>
+            <div style="width: 3px; height: 12px; background: #34d399; border-radius: 2px; opacity: 0.6;"></div>
+            <div style="width: 3px; height: 22px; background: #34d399; border-radius: 2px; opacity: 0.8;"></div>
+            <div style="width: 3px; height: 16px; background: #34d399; border-radius: 2px; opacity: 0.7;"></div>
+            <div style="width: 3px; height: 26px; background: #34d399; border-radius: 2px; opacity: 0.85;"></div>
+            <div style="width: 3px; height: 10px; background: #34d399; border-radius: 2px; opacity: 0.5;"></div>
+            <div style="width: 3px; height: 18px; background: #34d399; border-radius: 2px; opacity: 0.7;"></div>
+          </div>
+        </div>
+        <!-- Controls -->
+        <div style="display: flex; justify-content: center; gap: 12px;">
+          <div style="width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; cursor: pointer;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+          </div>
+          <div style="width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; cursor: pointer;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <div style="width: 36px; height: 36px; border-radius: 50%; background: rgba(239,68,68,0.2); display: flex; align-items: center; justify-content: center; cursor: pointer;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>A — Compact</h3>
+      <p>Waveform + controls only. Minimal footprint, voice-first. ~280px wide. No transcript visible — purely status and controls.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="transcript" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div style="background: linear-gradient(135deg, rgba(30,30,30,0.85), rgba(45,45,45,0.75)); backdrop-filter: blur(20px); border-radius: 14px; padding: 16px; width: 300px; margin: 0 auto; border: 1px solid rgba(255,255,255,0.1); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro', system-ui;">
+        <!-- Title bar -->
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+          <div style="display: flex; gap: 6px;">
+            <div style="width: 10px; height: 10px; border-radius: 50%; background: #ff5f57;"></div>
+            <div style="width: 10px; height: 10px; border-radius: 50%; background: #febc2e;"></div>
+            <div style="width: 10px; height: 10px; border-radius: 50%; background: #28c840;"></div>
+          </div>
+          <span style="color: rgba(255,255,255,0.5); font-size: 11px; font-weight: 500;">Navigator</span>
+          <div style="width: 50px;"></div>
+        </div>
+        <!-- Status bar -->
+        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 6px 10px; background: rgba(0,0,0,0.2); border-radius: 8px;">
+          <div style="width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 6px #34d399;"></div>
+          <span style="color: #34d399; font-size: 11px; font-weight: 500; flex: 1;">Listening</span>
+          <span style="color: rgba(255,255,255,0.3); font-size: 10px;">📺 Screen shared</span>
+        </div>
+        <!-- Mini waveform -->
+        <div style="display: flex; align-items: end; gap: 2px; height: 20px; justify-content: center; margin-bottom: 10px;">
+          <div style="width: 2px; height: 6px; background: #34d399; border-radius: 1px; opacity: 0.6;"></div>
+          <div style="width: 2px; height: 12px; background: #34d399; border-radius: 1px; opacity: 0.7;"></div>
+          <div style="width: 2px; height: 18px; background: #34d399; border-radius: 1px; opacity: 0.8;"></div>
+          <div style="width: 2px; height: 10px; background: #34d399; border-radius: 1px;"></div>
+          <div style="width: 2px; height: 14px; background: #34d399; border-radius: 1px; opacity: 0.7;"></div>
+          <div style="width: 2px; height: 8px; background: #34d399; border-radius: 1px; opacity: 0.6;"></div>
+          <div style="width: 2px; height: 16px; background: #34d399; border-radius: 1px; opacity: 0.8;"></div>
+          <div style="width: 2px; height: 6px; background: #34d399; border-radius: 1px; opacity: 0.5;"></div>
+        </div>
+        <!-- Transcript -->
+        <div style="background: rgba(0,0,0,0.3); border-radius: 10px; padding: 10px; margin-bottom: 10px; max-height: 120px; overflow-y: auto;">
+          <div style="margin-bottom: 8px;">
+            <span style="color: rgba(255,255,255,0.4); font-size: 10px;">You</span>
+            <p style="color: rgba(255,255,255,0.8); font-size: 12px; margin: 2px 0 0 0; line-height: 1.4;">Can you look at what's on my screen? I think there's a bug in the auth middleware.</p>
+          </div>
+          <div>
+            <span style="color: rgba(96,165,250,0.6); font-size: 10px;">Navigator</span>
+            <p style="color: rgba(96,165,250,0.9); font-size: 12px; margin: 2px 0 0 0; line-height: 1.4;">I can see the middleware file. The token validation on line 42 is checking expiry before...</p>
+          </div>
+        </div>
+        <!-- Controls -->
+        <div style="display: flex; justify-content: center; gap: 12px;">
+          <div style="width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+          </div>
+          <div style="width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <div style="width: 32px; height: 32px; border-radius: 50%; background: rgba(239,68,68,0.2); display: flex; align-items: center; justify-content: center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>B — With Transcript</h3>
+      <p>Compact waveform + scrolling transcript of the conversation. ~300px wide. You can glance at what was said without it dominating screen space.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="pill" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div style="background: linear-gradient(135deg, rgba(30,30,30,0.85), rgba(45,45,45,0.75)); backdrop-filter: blur(20px); border-radius: 24px; padding: 10px 16px; width: 220px; margin: 0 auto; border: 1px solid rgba(255,255,255,0.1); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro', system-ui; display: flex; align-items: center; gap: 10px;">
+        <!-- Status dot -->
+        <div style="width: 10px; height: 10px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; flex-shrink: 0;"></div>
+        <!-- Mini waveform -->
+        <div style="display: flex; align-items: end; gap: 2px; height: 20px; flex: 1;">
+          <div style="width: 2px; height: 6px; background: #34d399; border-radius: 1px; opacity: 0.6;"></div>
+          <div style="width: 2px; height: 14px; background: #34d399; border-radius: 1px; opacity: 0.8;"></div>
+          <div style="width: 2px; height: 8px; background: #34d399; border-radius: 1px;"></div>
+          <div style="width: 2px; height: 18px; background: #34d399; border-radius: 1px; opacity: 0.9;"></div>
+          <div style="width: 2px; height: 10px; background: #34d399; border-radius: 1px; opacity: 0.7;"></div>
+          <div style="width: 2px; height: 6px; background: #34d399; border-radius: 1px; opacity: 0.5;"></div>
+          <div style="width: 2px; height: 14px; background: #34d399; border-radius: 1px; opacity: 0.8;"></div>
+          <div style="width: 2px; height: 8px; background: #34d399; border-radius: 1px; opacity: 0.6;"></div>
+        </div>
+        <!-- Controls -->
+        <div style="display: flex; gap: 6px; flex-shrink: 0;">
+          <div style="width: 24px; height: 24px; border-radius: 50%; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center;">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/></svg>
+          </div>
+          <div style="width: 24px; height: 24px; border-radius: 50%; background: rgba(239,68,68,0.2); display: flex; align-items: center; justify-content: center;">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>C — Pill / Island</h3>
+      <p>Ultra-minimal floating pill (like Dynamic Island). Status dot + waveform + essential controls. Expands on hover/click for transcript and full controls.</p>
+    </div>
+  </div>
+</div>
+
+<div class="section" style="margin-top: 24px;">
+  <h3>Native macOS Design Notes</h3>
+  <p>All concepts use <code>NSVisualEffectView</code> with <code>.hudWindow</code> material for the translucent dark glass effect. The actual Swift implementation would use native vibrancy — these mockups approximate the look.</p>
+  <ul style="color: rgba(255,255,255,0.7); font-size: 13px; line-height: 1.6;">
+    <li><strong>Window level:</strong> <code>.floating</code> — stays above normal windows but below sheets/alerts</li>
+    <li><strong>Vibrancy:</strong> Dark material with behind-window blending, matching Spotlight/Control Center aesthetic</li>
+    <li><strong>SF Symbols:</strong> All icons would use native SF Symbols (mic, display, stop.fill, etc.)</li>
+    <li><strong>Animations:</strong> Native SwiftUI animations for waveform, status transitions</li>
+  </ul>
+</div>
