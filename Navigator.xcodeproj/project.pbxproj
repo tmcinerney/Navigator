@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		6D5C60BB2F77289300654011 /* GeminiLiveClient in Frameworks */ = {isa = PBXBuildFile; productRef = 6D5C60BA2F77289300654011 /* GeminiLiveClient */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		6D5C608D2F7704F900654011 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -45,6 +49,11 @@
 			path = NavigatorUITests;
 			sourceTree = "<group>";
 		};
+		6D5C60B22F77204300654011 /* docs */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = docs;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -52,6 +61,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6D5C60BB2F77289300654011 /* GeminiLiveClient in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -75,6 +85,7 @@
 		6D5C60762F7704F800654011 = {
 			isa = PBXGroup;
 			children = (
+				6D5C60B22F77204300654011 /* docs */,
 				6D5C60812F7704F800654011 /* Navigator */,
 				6D5C608F2F7704F900654011 /* NavigatorTests */,
 				6D5C60992F7704F900654011 /* NavigatorUITests */,
@@ -109,9 +120,11 @@
 			);
 			fileSystemSynchronizedGroups = (
 				6D5C60812F7704F800654011 /* Navigator */,
+				6D5C60B22F77204300654011 /* docs */,
 			);
 			name = Navigator;
 			packageProductDependencies = (
+				6D5C60BA2F77289300654011 /* GeminiLiveClient */,
 			);
 			productName = Navigator;
 			productReference = 6D5C607F2F7704F800654011 /* Navigator.app */;
@@ -195,6 +208,9 @@
 			);
 			mainGroup = 6D5C60762F7704F800654011;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				6D5C60B92F77289300654011 /* XCLocalSwiftPackageReference "GeminiLiveClient" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 6D5C60802F7704F800654011 /* Products */;
 			projectDirPath = "";
@@ -573,6 +589,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		6D5C60B92F77289300654011 /* XCLocalSwiftPackageReference "GeminiLiveClient" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = GeminiLiveClient;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		6D5C60BA2F77289300654011 /* GeminiLiveClient */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = GeminiLiveClient;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 6D5C60772F7704F800654011 /* Project object */;
 }
