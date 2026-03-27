@@ -46,8 +46,11 @@ struct NavigatorApp: App {
                     showPanel()
                 }
 
-                SettingsLink {
-                    Text("Settings...")
+                Button("Settings...") {
+                    // Open the settings window (or no-op if already open)
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                    // Bring the app to the front so the settings window is visible
+                    NSApp.activate(ignoringOtherApps: true)
                 }
 
                 Button("Set API Key...") {
