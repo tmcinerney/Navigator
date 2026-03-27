@@ -18,7 +18,7 @@ struct PillView: View {
             HStack(spacing: 6) {
                 // Mic toggle
                 Button(action: { coordinator.toggleMute() }) {
-                    Image(systemName: coordinator.audioCapture.isCapturing ? "mic.fill" : "mic.slash.fill")
+                    Image(systemName: coordinator.isMuted ? "mic.slash.fill" : "mic.fill")
                         .font(.system(size: 10))
                         .foregroundStyle(.white.opacity(0.7))
                         .frame(width: 24, height: 24)

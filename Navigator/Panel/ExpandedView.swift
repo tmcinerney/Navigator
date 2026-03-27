@@ -88,8 +88,8 @@ struct ExpandedView: View {
             HStack(spacing: 10) {
                 // Mic
                 ControlButton(
-                    systemName: coordinator.audioCapture.isCapturing ? "mic.fill" : "mic.slash.fill",
-                    isActive: coordinator.audioCapture.isCapturing,
+                    systemName: coordinator.isMuted ? "mic.slash.fill" : "mic.fill",
+                    isActive: !coordinator.isMuted,
                     activeColor: .white,
                     action: { coordinator.toggleMute() }
                 )

@@ -31,7 +31,7 @@ struct NavigatorApp: App {
 
                     Divider()
 
-                    Button(coordinator.audioCapture.isCapturing ? "Mute Mic" : "Unmute Mic") {
+                    Button(coordinator.isMuted ? "Unmute Mic" : "Mute Mic") {
                         coordinator.toggleMute()
                     }
                 } else {
@@ -46,8 +46,8 @@ struct NavigatorApp: App {
                     showPanel()
                 }
 
-                Button("Settings...") {
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                SettingsLink {
+                    Text("Settings...")
                 }
 
                 Button("Set API Key...") {

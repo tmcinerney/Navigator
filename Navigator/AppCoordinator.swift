@@ -23,6 +23,12 @@ final class AppCoordinator {
     var panelState: PanelState = .pill
     var isTranscriptVisible: Bool = false
 
+    // AIDEV-NOTE: isMuted controls whether mic audio is sent to Gemini. The audio
+    // engine keeps running so the AsyncStream stays alive and the send loop doesn't
+    // terminate. Previous approach (stopping AudioCapture) killed the stream and the
+    // send loop never recovered on unmute.
+    private(set) var isMuted = false
+
     // AIDEV-NOTE: Suppresses mic audio sending while Navi is speaking to prevent
     // echo-triggered barge-in. Without AEC (which requires a single AVAudioEngine
     // for both capture and playback), the mic picks up Navi's speaker output and
@@ -65,6 +71,7 @@ final class AppCoordinator {
         print("[Navi] Starting session...")
         sessionState = .connecting
         transcript = []
+        isMuted = false
 
         let manager = SessionManager()
         self.sessionManager = manager
@@ -116,12 +123,10 @@ final class AppCoordinator {
     }
 
     /// Toggle mute on the microphone.
+    /// Uses a flag instead of stopping the audio engine so the AsyncStream
+    /// stays alive and the send loop doesn't terminate.
     func toggleMute() {
-        if audioCapture.isCapturing {
-            audioCapture.stop()
-        } else {
-            try? audioCapture.start()
-        }
+        isMuted.toggle()
     }
 
     // MARK: - Panel State
@@ -160,11 +165,12 @@ final class AppCoordinator {
             for await chunk in audioCapture.audioChunks {
                 guard !Task.isCancelled else { break }
 
-                // Skip sending while Navi is speaking to prevent echo barge-in
-                if isNaviSpeaking {
+                // Skip sending while muted or while Navi is speaking (echo prevention)
+                if isMuted || isNaviSpeaking {
                     suppressCount += 1
                     if suppressCount == 1 || suppressCount % 100 == 0 {
-                        print("[Navi] Suppressed chunk #\(suppressCount) (Navi speaking)")
+                        let reason = isMuted ? "muted" : "Navi speaking"
+                        print("[Navi] Suppressed chunk #\(suppressCount) (\(reason))")
                     }
                     continue
                 }
