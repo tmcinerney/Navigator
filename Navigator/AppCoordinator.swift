@@ -20,6 +20,8 @@ final class AppCoordinator {
     private(set) var sessionState: SessionState = .disconnected
     private(set) var transcript: [(speaker: String, text: String, time: Date)] = []
     private(set) var audioLevel: Float = 0.0
+    var panelState: PanelState = .pill
+    var isTranscriptVisible: Bool = false
 
     // AIDEV-NOTE: Suppresses mic audio sending while Navi is speaking to prevent
     // echo-triggered barge-in. Without AEC (which requires a single AVAudioEngine
@@ -119,6 +121,32 @@ final class AppCoordinator {
             audioCapture.stop()
         } else {
             try? audioCapture.start()
+        }
+    }
+
+    // MARK: - Panel State
+
+    /// Expand from pill to expanded view.
+    func expandPanel() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            panelState = isTranscriptVisible ? .expandedWithTranscript : .expanded
+        }
+    }
+
+    /// Collapse from expanded back to pill.
+    func collapsePanel() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            panelState = .pill
+        }
+    }
+
+    /// Toggle the transcript visibility.
+    func toggleTranscript() {
+        isTranscriptVisible.toggle()
+        if panelState != .pill {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                panelState = isTranscriptVisible ? .expandedWithTranscript : .expanded
+            }
         }
     }
 
