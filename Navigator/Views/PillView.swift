@@ -1,19 +1,17 @@
 import SwiftUI
 
-/// The floating pill UI — minimal view showing status, waveform, and controls.
+/// The floating pill UI — compact view showing status, waveform, and controls.
+/// Tap to expand to the full panel.
 struct PillView: View {
     @Bindable var coordinator: AppCoordinator
 
     var body: some View {
         HStack(spacing: 10) {
             // Status dot
-            Circle()
-                .fill(statusColor)
-                .frame(width: 10, height: 10)
-                .shadow(color: statusColor.opacity(0.6), radius: 4)
+            StatusDot(state: coordinator.sessionState)
 
             // Waveform
-            WaveformView(isActive: coordinator.sessionState == .connected)
+            WaveformView(isActive: coordinator.sessionState == .connected, barCount: 20)
                 .frame(height: 20)
 
             // Controls
@@ -22,7 +20,7 @@ struct PillView: View {
                 Button(action: { coordinator.toggleMute() }) {
                     Image(systemName: coordinator.audioCapture.isCapturing ? "mic.fill" : "mic.slash.fill")
                         .font(.system(size: 10))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white.opacity(0.7))
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(.white.opacity(0.1)))
                 }
@@ -55,20 +53,6 @@ struct PillView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 24)
-                .fill(.ultraThinMaterial)
-                .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
-        )
         .frame(width: 240)
-    }
-
-    private var statusColor: Color {
-        switch coordinator.sessionState {
-        case .disconnected: return .gray
-        case .connecting: return .yellow
-        case .connected: return .green
-        case .error: return .red
-        }
     }
 }
