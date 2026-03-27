@@ -23,6 +23,7 @@ struct PillView: View {
                     .background(Circle().fill(.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
+            .help("Expand panel")
 
             // Controls
             HStack(spacing: 6) {
@@ -35,6 +36,7 @@ struct PillView: View {
                         .background(Circle().fill(.primary.opacity(0.1)))
                 }
                 .buttonStyle(.plain)
+                .help(coordinator.isMuted ? "Unmute microphone" : "Mute microphone")
 
                 // Stop / Start
                 Button(action: {
@@ -59,6 +61,7 @@ struct PillView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .help(coordinator.sessionState == .connected ? "Stop session" : "Start session")
             }
         }
         .padding(.horizontal, 16)

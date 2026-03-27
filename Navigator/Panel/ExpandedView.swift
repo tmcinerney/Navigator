@@ -41,6 +41,7 @@ struct ExpandedView: View {
                     .background(Circle().fill(.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
+            .help("Collapse to pill")
         }
     }
 
@@ -82,20 +83,23 @@ struct ExpandedView: View {
     private var controlsRow: some View {
         HStack {
             HStack(spacing: 10) {
-                // Mic
+                // Mic — only highlight when session is active and not muted
                 ControlButton(
                     systemName: coordinator.isMuted ? "mic.slash.fill" : "mic.fill",
-                    isActive: !coordinator.isMuted,
+                    isActive: !coordinator.isMuted && coordinator.sessionState == .connected,
                     activeColor: .primary,
+                    tooltip: coordinator.isMuted ? "Unmute microphone" : "Mute microphone",
                     action: { coordinator.toggleMute() }
                 )
 
-                // Screen share (placeholder — Phase 3)
+                // Screen share (Phase 3)
                 ControlButton(
                     systemName: "display",
                     isActive: false,
                     activeColor: .green,
-                    action: { /* Phase 3 */ }
+                    tooltip: "Screen sharing (coming soon)",
+                    isEnabled: false,
+                    action: {}
                 )
 
                 // Transcript toggle
@@ -103,6 +107,7 @@ struct ExpandedView: View {
                     systemName: "text.bubble",
                     isActive: coordinator.isTranscriptVisible,
                     activeColor: .blue,
+                    tooltip: coordinator.isTranscriptVisible ? "Hide transcript" : "Show transcript",
                     action: { coordinator.toggleTranscript() }
                 )
             }
@@ -114,6 +119,7 @@ struct ExpandedView: View {
                 systemName: coordinator.sessionState == .connected ? "stop.fill" : "play.fill",
                 isActive: true,
                 activeColor: coordinator.sessionState == .connected ? .red : .green,
+                tooltip: coordinator.sessionState == .connected ? "Stop session" : "Start session",
                 action: {
                     Task {
                         if coordinator.sessionState == .connected {

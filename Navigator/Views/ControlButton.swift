@@ -5,26 +5,42 @@ struct ControlButton: View {
     let systemName: String
     let isActive: Bool
     var activeColor: Color = .green
+    var tooltip: String = ""
+    var isEnabled: Bool = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isActive ? activeColor : .secondary)
+                .foregroundStyle(foregroundColor)
                 .frame(width: 36, height: 36)
                 .background(
                     Circle()
-                        .fill(isActive ? activeColor.opacity(0.15) : .primary.opacity(0.08))
+                        .fill(backgroundColor)
                 )
                 .overlay(
                     Circle()
                         .strokeBorder(
-                            isActive ? activeColor.opacity(0.3) : .clear,
+                            isActive && isEnabled ? activeColor.opacity(0.3) : .clear,
                             lineWidth: 1
                         )
                 )
         }
         .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .help(tooltip)
+    }
+
+    private var foregroundColor: some ShapeStyle {
+        if !isEnabled { return AnyShapeStyle(.tertiary) }
+        if isActive { return AnyShapeStyle(activeColor) }
+        return AnyShapeStyle(.secondary)
+    }
+
+    private var backgroundColor: some ShapeStyle {
+        if !isEnabled { return AnyShapeStyle(.primary.opacity(0.04)) }
+        if isActive { return AnyShapeStyle(activeColor.opacity(0.15)) }
+        return AnyShapeStyle(.primary.opacity(0.08))
     }
 }
