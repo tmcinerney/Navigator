@@ -146,26 +146,29 @@ At ~13 minutes (audio-only) or ~90 seconds (with video):
 ### WebSocket Protocol Messages
 
 **Opening a session (first message after WebSocket connect):**
+
+> **IMPORTANT: The Gemini Live WebSocket API uses camelCase field names, NOT snake_case.** The Python SDK reference examples use snake_case because the SDK handles conversion internally. When working with the raw WebSocket protocol (as we do in Swift), all JSON keys must be camelCase. Swift's default Codable encoding handles this correctly — do NOT add CodingKeys enums that map to snake_case.
+
 ```json
 {
   "setup": {
     "model": "models/gemini-3.1-flash-live-preview",
-    "generation_config": {
-      "response_modalities": ["AUDIO"],
-      "speech_config": {
-        "voice_config": {
-          "prebuilt_voice_config": { "voice_name": "Puck" }
+    "generationConfig": {
+      "responseModalities": ["AUDIO"],
+      "speechConfig": {
+        "voiceConfig": {
+          "prebuiltVoiceConfig": { "voiceName": "Puck" }
         }
       }
     },
-    "system_instruction": {
+    "systemInstruction": {
       "parts": [{ "text": "You are Navi..." }]
     },
-    "realtime_input_config": {
-      "turn_coverage": "TURN_INCLUDES_ONLY_ACTIVITY"
+    "realtimeInputConfig": {
+      "turnCoverage": "TURN_INCLUDES_ONLY_ACTIVITY"
     },
-    "input_audio_transcription": {},
-    "output_audio_transcription": {}
+    "inputAudioTranscription": {},
+    "outputAudioTranscription": {}
   }
 }
 ```
@@ -175,10 +178,10 @@ At ~13 minutes (audio-only) or ~90 seconds (with video):
 **Sending audio:**
 ```json
 {
-  "realtime_input": {
+  "realtimeInput": {
     "audio": {
       "data": "<base64 PCM>",
-      "mime_type": "audio/pcm;rate=16000"
+      "mimeType": "audio/pcm;rate=16000"
     }
   }
 }
@@ -187,26 +190,26 @@ At ~13 minutes (audio-only) or ~90 seconds (with video):
 **Sending video (screen frame):**
 ```json
 {
-  "realtime_input": {
+  "realtimeInput": {
     "video": {
       "data": "<base64 JPEG>",
-      "mime_type": "image/jpeg"
+      "mimeType": "image/jpeg"
     }
   }
 }
 ```
 
 **Receiving audio output:**
-Server sends `server_content.model_turn.parts[].inline_data.data` as raw PCM bytes.
+Server sends `serverContent.modelTurn.parts[].inlineData.data` as base64-encoded PCM bytes.
 
 **Receiving transcriptions:**
-- `server_content.input_transcription.text` — what the user said
-- `server_content.output_transcription.text` — what Navi said
+- `serverContent.inputTranscription.text` — what the user said
+- `serverContent.outputTranscription.text` — what Navi said
 
 **Events:**
-- `server_content.turn_complete` — Navi finished speaking
-- `server_content.interrupted` — user barged in
-- `go_away` — session ending soon
+- `serverContent.turnComplete` — Navi finished speaking
+- `serverContent.interrupted` — user barged in
+- `goAway` — session ending soon
 
 ### Typed Event Model
 
@@ -599,10 +602,17 @@ This spec was reviewed by GPT-5.2 (critical stance) and Gemini 3 Pro (neutral st
 - Deferred continuous screen mode to post-v1
 - Added echo cancellation note (headphones assumed for v1)
 
-**Items to verify during Phase 1 integration:**
-- Setup message JSON nesting (confirm `generation_config` wrapping vs top-level)
-- Event shapes (log raw incoming JSON to confirm audio/transcription paths)
-- Empty `{}` transcription config validity
-- `turn_coverage` field name and enum values
-- `go_away` behavior during mid-turn (audio still in flight)
-- NSPanel `collectionBehavior` settings for following Spaces
+**Items verified during Phase 1 implementation (2026-03-27):**
+- ~~Setup message JSON nesting~~ — VERIFIED: `generationConfig` wrapping is correct (camelCase)
+- ~~Event shapes~~ — VERIFIED: `serverContent.modelTurn.parts[].inlineData.data` confirmed
+- ~~Empty `{}` transcription config~~ — VERIFIED: works as "enable with defaults"
+- ~~`turn_coverage` field name~~ — VERIFIED: `turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY"` (camelCase)
+- `goAway` behavior during mid-turn — not yet tested
+- NSPanel `collectionBehavior` settings — deferred to Phase 2
+
+**Phase 1 bugs found and fixed:**
+1. **camelCase vs snake_case (CRITICAL):** All JSON field names must be camelCase. The Python SDK examples use snake_case because the SDK converts internally. Swift Codable's default camelCase encoding is correct — do NOT add CodingKeys for snake_case mapping.
+2. **AsyncStream computed property:** Creating AsyncStream as a computed property causes nil continuation — use `AsyncStream.makeStream()` stored as instance properties.
+3. **Echo mitigation needed:** Without AEC, mic picks up speaker output. Added `isNaviSpeaking` flag to suppress mic sending during playback. Barge-in disabled as trade-off.
+
+**Phase 1 status:** Complete. End-to-end voice conversation works. 21 tests pass.
