@@ -9,8 +9,7 @@ import GeminiLiveClient
 final class AudioCapture {
 
     private var audioEngine: AVAudioEngine?
-    // AIDEV-NOTE: nonisolated(unsafe) because the tap callback runs on the audio thread
-    nonisolated(unsafe) private var chunkContinuation: AsyncStream<Data>.Continuation?
+    private var chunkContinuation: AsyncStream<Data>.Continuation?
 
     /// Whether the mic is currently capturing.
     private(set) var isCapturing = false

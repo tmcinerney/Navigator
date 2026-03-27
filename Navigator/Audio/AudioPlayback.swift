@@ -60,8 +60,8 @@ final class AudioPlayback {
             }
         }
 
-        playerNode.scheduleBuffer(buffer) { [weak self] in
-            Task { @MainActor in
+        playerNode.scheduleBuffer(buffer) {
+            Task { @MainActor [weak self] in
                 self?.isPlaying = false
             }
         }
