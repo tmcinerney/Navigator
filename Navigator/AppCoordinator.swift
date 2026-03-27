@@ -107,14 +107,19 @@ final class AppCoordinator {
             )
             print("[Navi] WebSocket connected, setup message sent")
 
-            // Start audio capture
-            print("[Navi] Starting audio capture...")
-            try audioCapture.start()
-            print("[Navi] Audio capture started (isCapturing=\(audioCapture.isCapturing))")
-
+            // AIDEV-NOTE: Start playback BEFORE capture. Both use separate AVAudioEngines
+            // sharing the same hardware device. Starting playback first settles the hardware
+            // sample rate (24kHz for Gemini output). Then capture reads the actual hardware
+            // format and creates its converter accordingly. Reversing this order causes the
+            // playback engine to yank the sample rate after capture has already configured
+            // its tap, resulting in -10877 (kAudioUnitErr_NoConnection) and silent I/O.
             print("[Navi] Starting audio playback...")
             try audioPlayback.start()
             print("[Navi] Audio playback started")
+
+            print("[Navi] Starting audio capture...")
+            try audioCapture.start()
+            print("[Navi] Audio capture started (isCapturing=\(audioCapture.isCapturing))")
 
             sessionState = .connected
             print("[Navi] Session fully connected")
@@ -251,6 +256,9 @@ final class AppCoordinator {
             print("[Navi] Barge-in: flushing playback")
             isNaviSpeaking = false
             audioPlayback.flush()
+
+        case .setupComplete:
+            print("[Navi] Setup complete — server ready")
 
         case .goAway(let timeLeft):
             // AIDEV-TODO: Phase 4 will handle session rotation here.

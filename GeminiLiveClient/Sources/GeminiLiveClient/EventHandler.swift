@@ -23,6 +23,11 @@ public struct EventHandler: Sendable {
 
         var events: [GeminiEvent] = []
 
+        // Setup complete
+        if response.setupComplete != nil {
+            events.append(.setupComplete)
+        }
+
         // GoAway
         if let goAway = response.goAway {
             events.append(.goAway(goAway.timeLeft))

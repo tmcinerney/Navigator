@@ -7,6 +7,7 @@ public enum GeminiEvent: Sendable {
     case outputTranscription(String)
     case turnComplete
     case interrupted
+    case setupComplete
     case goAway(String?)
     case error(GeminiLiveError)
 }
