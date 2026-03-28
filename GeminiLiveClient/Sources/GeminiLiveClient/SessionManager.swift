@@ -33,6 +33,8 @@ public actor SessionManager {
     }
 
     /// Start a session with the Gemini Live API using an API key.
+    // AIDEV-NOTE: No language parameter here. Native audio models (gemini-3.x+)
+    // reject speechConfig.languageCode. Language is controlled via system instructions.
     public func start(
         apiKey: String,
         model: String = "gemini-3.1-flash-live-preview",
@@ -118,6 +120,9 @@ public actor SessionManager {
                     )
                 }
             }
+            // AIDEV-NOTE: Finish the event stream when message processing ends so
+            // AppCoordinator's for-await loop exits cleanly.
+            self.eventContinuation.finish()
         }
     }
 }

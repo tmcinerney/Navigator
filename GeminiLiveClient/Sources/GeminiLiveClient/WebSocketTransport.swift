@@ -123,6 +123,9 @@ public actor WebSocketTransport {
                     print("[WebSocket] Receive error: \(error.localizedDescription)")
                     self.stateContinuation.yield(.disconnectedWithError(error.localizedDescription))
                     self.messageContinuation.yield(.failure(error))
+                    // AIDEV-NOTE: Finish the stream so SessionManager's for-await loop can exit
+                    // cleanly instead of hanging forever waiting for messages that won't come.
+                    self.messageContinuation.finish()
                     break
                 }
             }

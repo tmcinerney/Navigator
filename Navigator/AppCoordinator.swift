@@ -6,6 +6,10 @@ import SwiftUI
 /// Central state coordinator for the Navigator app.
 /// Owns the session, audio pipeline, transcript, and connection state.
 /// All UI observes this single source of truth.
+// AIDEV-NOTE: @MainActor is required so that all state mutations (transcript, sessionState, etc.)
+// happen on the main thread. Without it, the event processing Task runs on the cooperative pool
+// and SwiftUI never observes the changes.
+@MainActor
 @Observable
 final class AppCoordinator {
 
@@ -19,7 +23,7 @@ final class AppCoordinator {
     }
 
     private(set) var sessionState: SessionState = .disconnected
-    private(set) var transcript: [(speaker: String, text: String, time: Date)] = []
+    private(set) var transcript: [TranscriptEntry] = []
     private(set) var audioLevel: Float = 0.0
     var panelState: PanelState = .pill
     var isTranscriptVisible: Bool = false
@@ -51,14 +55,37 @@ final class AppCoordinator {
     private var audioSendTask: Task<Void, Never>?
     private var eventProcessTask: Task<Void, Never>?
 
+    // AIDEV-NOTE: Auto-retry for transient Gemini connection failures. The server
+    // sometimes closes the WebSocket immediately after setupComplete (possibly rate
+    // limiting on rapid reconnections). We retry up to 2 times with a 1s delay.
+    private var sessionConnectedAt: Date?
+    private var autoRetryCount = 0
+    private let maxAutoRetries = 2
+
     // MARK: - Configuration
 
+    /// The assistant's display name, configurable in Settings > Personality.
+    var assistantName: String {
+        UserDefaults.standard.string(forKey: "assistantName") ?? "Navi"
+    }
+
+    /// Resolved transcription language — user override or system default.
+    var transcriptionLanguage: String {
+        let override = UserDefaults.standard.string(forKey: "transcriptionLanguage") ?? ""
+        if override.isEmpty {
+            // Extract two-letter language code from system preferred language (e.g. "en-US" → "en")
+            let preferred = Locale.preferredLanguages.first ?? "en"
+            return String(preferred.prefix(2))
+        }
+        return override
+    }
+
+    // AIDEV-NOTE: Screen sharing is Phase 3 — do NOT add screen/vision claims here until implemented.
     let defaultSystemInstruction = """
-    You are Navi, a pair programming companion. You can hear the user and see their \
-    screen when they share it. Keep responses concise and spoken — you're having a \
-    conversation, not writing documentation. Be direct when you spot issues. Assume \
-    the user is a senior engineer. When reviewing screen content, reference specific \
-    line numbers and code elements you can see. Be friendly and helpful like a good \
+    A pair programming companion. You can hear the user via audio. \
+    Keep responses concise and spoken — you're having a conversation, not writing \
+    documentation. Be direct when you spot issues. Assume the user is a senior \
+    engineer. You cannot see the user's screen. Be friendly and helpful like a good \
     colleague sitting next to them.
     """
 
@@ -98,12 +125,31 @@ final class AppCoordinator {
         // Read settings from UserDefaults (@AppStorage writes here)
         let voiceName = UserDefaults.standard.string(forKey: "selectedVoice") ?? "Puck"
         let customInstruction = UserDefaults.standard.string(forKey: "systemInstruction")
-        let systemInstruction = (customInstruction?.isEmpty ?? true)
+        let baseInstruction = (customInstruction?.isEmpty ?? true)
             ? defaultSystemInstruction
             : customInstruction!
+        // AIDEV-NOTE: Identity prefix and language hint are always prepended.
+        // Native audio models don't support speechConfig.languageCode, so language
+        // must be controlled via system instructions (per Google's recommendation).
+        let language = transcriptionLanguage
+        // AIDEV-NOTE: Both input and output language hints are needed. Native audio models
+        // do ASR language detection server-side and can't be controlled via API fields.
+        // System instructions are our only lever for language context.
+        let langName = languageDisplayName(for: language)
+        let languageHint = "The user speaks \(langName). ALWAYS respond in \(langName). "
+        // AIDEV-NOTE: Inject current time at session start so the model has a reference point.
+        // The model has no real clock — without this it hallucinates wildly wrong times.
+        let now = Date()
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        formatter.timeZone = .current
+        let timeString = formatter.string(from: now) // e.g. "6:10 PM"
+        let timezone = TimeZone.current.identifier    // e.g. "America/Los_Angeles"
+        let timeContext = "The current time is \(timeString) (\(timezone)). "
+        let systemInstruction = "You are \(assistantName). \(languageHint)\(timeContext)\(baseInstruction)"
 
         do {
-            print("[Navi] Connecting to Gemini Live API (voice: \(voiceName))...")
+            print("[Navi] Connecting to Gemini Live API (voice: \(voiceName), lang: \(language))...")
             try await manager.start(
                 apiKey: apiKey,
                 voiceName: voiceName,
@@ -132,6 +178,8 @@ final class AppCoordinator {
             print("[Navi] Audio engine running (capture + playback)")
 
             sessionState = .connected
+            sessionConnectedAt = Date()
+            autoRetryCount = 0
             print("[Navi] Session fully connected")
 
             // Start sending mic audio to Gemini
@@ -201,6 +249,23 @@ final class AppCoordinator {
 
     // MARK: - Private
 
+    /// Convert a BCP 47 language code to a display name for system instruction injection.
+    private func languageDisplayName(for code: String) -> String {
+        let locale = Locale(identifier: code)
+        return Locale.current.localizedString(forIdentifier: code)?.capitalized
+            ?? locale.localizedString(forLanguageCode: code)?.capitalized
+            ?? "English"
+    }
+
+    /// Append transcription text, consolidating consecutive fragments from the same speaker.
+    private func appendTranscript(speaker: String, text: String) {
+        if let last = transcript.last, last.speaker == speaker {
+            transcript[transcript.count - 1].text += text
+        } else {
+            transcript.append(TranscriptEntry(speaker: speaker, text: text))
+        }
+    }
+
     private func startAudioSendLoop(manager: SessionManager) {
         audioSendTask = Task {
             var sendCount = 0
@@ -254,11 +319,11 @@ final class AppCoordinator {
 
         case .inputTranscription(let text):
             print("[Navi] You: \(text)")
-            transcript.append((speaker: "You", text: text, time: Date()))
+            appendTranscript(speaker: "You", text: text)
 
         case .outputTranscription(let text):
-            print("[Navi] Navi: \(text)")
-            transcript.append((speaker: "Navi", text: text, time: Date()))
+            print("[Navi] \(assistantName): \(text)")
+            appendTranscript(speaker: assistantName, text: text)
 
         case .turnComplete:
             print("[Navi] Turn complete")
@@ -277,6 +342,19 @@ final class AppCoordinator {
             print("[Navi] GoAway received, time left: \(timeLeft ?? "unknown")")
 
         case .error(let error):
+            // Auto-retry transient disconnects (server closes immediately after setup)
+            let isImmediateDisconnect = sessionConnectedAt.map {
+                Date().timeIntervalSince($0) < 5
+            } ?? false
+            if isImmediateDisconnect, autoRetryCount < maxAutoRetries {
+                autoRetryCount += 1
+                print("[Navi] Transient disconnect (attempt \(autoRetryCount)/\(maxAutoRetries)), retrying in 1s...")
+                await stopSession()
+                try? await Task.sleep(for: .seconds(1))
+                await startSession()
+                return
+            }
+
             print("[Navi] Event error: \(error.localizedDescription)")
             sessionState = .error(error.localizedDescription)
             // Clean up so the user can start a fresh session

@@ -18,7 +18,7 @@ struct SettingsView: View {
             PersonalityTab(coordinator: coordinator)
                 .tabItem { Label("Personality", systemImage: "person.crop.circle") }
         }
-        .frame(width: 450, height: 300)
+        .frame(width: 480, height: 340)
     }
 }
 
@@ -32,17 +32,20 @@ struct GeneralTab: View {
 
     var body: some View {
         Form {
-            Toggle("Launch at login", isOn: $launchAtLogin)
-            Toggle("Show panel on startup", isOn: $showPanelOnStartup)
-
-            Picker("Default panel state", selection: $defaultPanelState) {
-                Text("Pill").tag("pill")
-                Text("Expanded").tag("expanded")
+            Section("Startup") {
+                Toggle("Launch at login", isOn: $launchAtLogin)
+                Toggle("Show panel on startup", isOn: $showPanelOnStartup)
             }
 
-            Toggle("Show transcript by default", isOn: $defaultTranscriptOn)
+            Section("Panel") {
+                Picker("Default state", selection: $defaultPanelState) {
+                    Text("Pill").tag("pill")
+                    Text("Expanded").tag("expanded")
+                }
+                Toggle("Show transcript by default", isOn: $defaultTranscriptOn)
+            }
         }
-        .padding()
+        .formStyle(.grouped)
     }
 }
 
@@ -54,40 +57,33 @@ struct APITab: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("Gemini API Key") {
+                SecureField("API Key", text: $apiKeyInput)
+
                 HStack {
-                    SecureField("Gemini API Key", text: $apiKeyInput)
-                        .textFieldStyle(.roundedBorder)
+                    if coordinator.authProvider.isAuthenticated {
+                        Label("API key configured", systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
+
+                    Spacer()
 
                     Button("Save") {
                         coordinator.authProvider.setAPIKey(apiKeyInput)
                     }
                     .disabled(apiKeyInput.isEmpty)
                 }
-
-                if coordinator.authProvider.isAuthenticated {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.system(size: 12))
-                        Text("API key configured")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                Text("Authentication")
             }
 
             Section {
-                Text("Vertex AI (gcloud) support will be added in a future update.")
-                    .font(.caption)
+                Text("Vertex AI (gcloud) support coming in a future update.")
                     .foregroundStyle(.secondary)
             } header: {
                 Text("Vertex AI")
             }
         }
-        .padding()
+        .formStyle(.grouped)
         .onAppear {
             apiKeyInput = coordinator.authProvider.apiKey ?? ""
         }
@@ -98,26 +94,62 @@ struct APITab: View {
 
 struct AudioTab: View {
     @AppStorage("selectedVoice") private var selectedVoice = "Puck"
+    @AppStorage("transcriptionLanguage") private var transcriptionLanguage = ""
 
     private let voices = ["Puck", "Charon", "Kore", "Aoede", "Fenrir", "Leda"]
 
+    // AIDEV-NOTE: These are BCP 47 language codes supported by Gemini Live transcription.
+    private let languages: [(code: String, name: String)] = [
+        ("", "System Default"),
+        ("en", "English"),
+        ("es", "Spanish"),
+        ("fr", "French"),
+        ("de", "German"),
+        ("it", "Italian"),
+        ("pt", "Portuguese"),
+        ("ja", "Japanese"),
+        ("ko", "Korean"),
+        ("zh", "Chinese"),
+        ("hi", "Hindi"),
+        ("ar", "Arabic"),
+        ("ru", "Russian"),
+    ]
+
+    private var systemLanguageLabel: String {
+        let preferred = Locale.preferredLanguages.first ?? "en"
+        let code = String(preferred.prefix(2))
+        let name = Locale.current.localizedString(forLanguageCode: code) ?? code
+        return "System Default (\(name))"
+    }
+
     var body: some View {
         Form {
-            Picker("Voice", selection: $selectedVoice) {
-                ForEach(voices, id: \.self) { voice in
-                    Text(voice).tag(voice)
+            Section("Voice") {
+                Picker("Voice", selection: $selectedVoice) {
+                    ForEach(voices, id: \.self) { voice in
+                        Text(voice).tag(voice)
+                    }
+                }
+            }
+
+            Section("Transcription Language") {
+                Picker("Language", selection: $transcriptionLanguage) {
+                    Text(systemLanguageLabel).tag("")
+                    Divider()
+                    ForEach(languages.filter { !$0.code.isEmpty }, id: \.code) { lang in
+                        Text(lang.name).tag(lang.code)
+                    }
                 }
             }
 
             Section {
-                Text("Audio device selection will be added in a future update.")
-                    .font(.caption)
+                Text("Audio device selection coming in a future update.")
                     .foregroundStyle(.secondary)
             } header: {
                 Text("Devices")
             }
         }
-        .padding()
+        .formStyle(.grouped)
     }
 }
 
@@ -125,41 +157,51 @@ struct AudioTab: View {
 
 struct PersonalityTab: View {
     @Bindable var coordinator: AppCoordinator
+    @AppStorage("assistantName") private var assistantName = "Navi"
     @AppStorage("systemInstruction") private var systemInstruction = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("System Instruction")
-                .font(.headline)
+        Form {
+            Section("Identity") {
+                TextField("Assistant Name", text: $assistantName)
+            }
 
-            Text("Customize how Navi behaves. Leave blank to use the default.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Section {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $systemInstruction)
+                        .font(.system(size: 12, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 100)
 
-            TextEditor(text: $systemInstruction)
-                .font(.system(size: 12, design: .monospaced))
-                .frame(minHeight: 120)
-                .border(.separator)
-
-            HStack {
-                Button("Reset to Default") {
-                    systemInstruction = coordinator.defaultSystemInstruction
+                    if systemInstruction.isEmpty {
+                        Text(coordinator.defaultSystemInstruction)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 8)
+                            .allowsHitTesting(false)
+                    }
                 }
 
-                Spacer()
+                HStack {
+                    if !systemInstruction.isEmpty {
+                        Button("Clear") {
+                            systemInstruction = ""
+                        }
+                    }
 
-                if systemInstruction.isEmpty {
-                    Text("Using default instruction")
+                    Spacer()
+
+                    Text(systemInstruction.isEmpty ? "Using default" : "Custom instruction")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            } header: {
+                Text("System Instruction")
+            } footer: {
+                Text("Leave blank to use the default. The identity prefix (\"You are \(assistantName)\") is always prepended automatically.")
             }
         }
-        .padding()
-        .onAppear {
-            if systemInstruction.isEmpty {
-                systemInstruction = coordinator.defaultSystemInstruction
-            }
-        }
+        .formStyle(.grouped)
     }
 }

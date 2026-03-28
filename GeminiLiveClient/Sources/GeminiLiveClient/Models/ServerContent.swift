@@ -22,6 +22,9 @@ public struct ServerContentData: Codable, Sendable {
     public let outputTranscription: TranscriptionData?
     public let turnComplete: Bool?
     public let interrupted: Bool?
+    // AIDEV-NOTE: generationComplete signals end of model output. Functionally equivalent
+    // to turnComplete for our purposes — resets isNaviSpeaking so mic resumes.
+    public let generationComplete: Bool?
 
     // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }

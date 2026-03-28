@@ -40,40 +40,26 @@ struct NavigatorApp: App {
     var body: some Scene {
         // Menubar
         MenuBarExtra("Navigator", systemImage: "waveform.circle") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Navi")
-                        .font(.headline)
-                    Spacer()
-                    Text(statusText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+            Text("\(coordinator.assistantName) — \(statusText)")
 
-                Divider()
+            Divider()
 
-                Button(panelController != nil ? "Show Panel" : "Open Panel") {
-                    showPanel()
-                }
-                .keyboardShortcut("p")
-
-                SettingsLink {
-                    Text("Settings...")
-                }
-                .simultaneousGesture(TapGesture().onEnded {
-                    NSApp.activate(ignoringOtherApps: true)
-                })
-
-                Divider()
-
-                Button("Quit Navi") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .keyboardShortcut("q")
+            Button("Toggle Panel") {
+                togglePanel()
             }
-            .padding(8)
+            .keyboardShortcut("p")
+
+            SettingsLink {
+                Text("Settings...")
+            }
+
+            Divider()
+
+            Button("Quit \(coordinator.assistantName)") {
+                NSApplication.shared.terminate(nil)
+            }
+            .keyboardShortcut("q")
         }
-        .menuBarExtraStyle(.window)
 
         // Settings window
         Settings {
@@ -90,11 +76,15 @@ struct NavigatorApp: App {
         }
     }
 
-    private func showPanel() {
-        if panelController == nil {
-            panelController = FloatingPanelController(coordinator: coordinator)
+    private func togglePanel() {
+        if let panel = panelController, panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            if panelController == nil {
+                panelController = FloatingPanelController(coordinator: coordinator)
+            }
+            panelController?.orderFront(nil)
         }
-        panelController?.orderFront(nil)
     }
 
 

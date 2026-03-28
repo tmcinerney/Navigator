@@ -66,8 +66,8 @@ struct ExpandedView: View {
                     .padding(.horizontal, 8)
                     .padding(.top, 8)
 
-                TranscriptView(transcript: coordinator.transcript)
-                    .frame(maxHeight: 150)
+                TranscriptView(transcript: coordinator.transcript, assistantName: coordinator.assistantName)
+                    .frame(minHeight: 80, maxHeight: 150)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
             }

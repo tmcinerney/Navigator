@@ -58,6 +58,9 @@ public struct SpeechConfig: Codable, Sendable {
     }
 
     // AIDEV-NOTE: No CodingKeys — API uses camelCase
+    // AIDEV-NOTE: Do NOT add languageCode here. Native audio models (gemini-3.x+)
+    // reject connections when languageCode is set in speechConfig. Language is
+    // controlled via system instructions instead.
 }
 
 public struct VoiceConfig: Codable, Sendable {
@@ -107,5 +110,7 @@ public struct RealtimeInputConfig: Codable, Sendable {
 }
 
 public struct TranscriptionConfig: Codable, Sendable {
+    // AIDEV-NOTE: This must remain an empty struct. The Gemini API rejects the connection
+    // if unexpected fields are present. Language is controlled via system instructions.
     public init() {}
 }

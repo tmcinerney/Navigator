@@ -57,8 +57,8 @@ public struct EventHandler: Sendable {
                 events.append(.outputTranscription(text))
             }
 
-            // Turn complete
-            if content.turnComplete == true {
+            // Turn complete (either turnComplete or generationComplete signals end of model output)
+            if content.turnComplete == true || content.generationComplete == true {
                 events.append(.turnComplete)
             }
 
