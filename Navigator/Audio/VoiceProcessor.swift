@@ -328,10 +328,11 @@ final class VoiceProcessor {
 
         // Create VoiceProcessorIO with buffer sizes matched to actual sample rate
         let chunkFrames = Int(sampleRate * 0.1)   // 100ms
-        // AIDEV-NOTE: 30 seconds accommodates full Gemini responses arriving faster than
-        // real-time. At 48kHz Float32, this is ~5.8MB — trivial for a desktop app.
-        // A 2-second buffer overflows within seconds because Gemini sends at 2-3x real-time.
-        let ringCapacity = Int(sampleRate * 30)    // 30 seconds
+        // AIDEV-NOTE: 60 seconds accommodates any Gemini response arriving faster than
+        // real-time (~2-3x). At 48kHz Float32 this is ~11.5MB — trivial for desktop.
+        // Gemini Live responses are typically <20s but we size generously to avoid the
+        // ring buffer overflow that caused "speeding up / overlapping" audio artifacts.
+        let ringCapacity = Int(sampleRate * 60)    // 60 seconds
         let io = VoiceProcessorIO(ringBufferCapacity: ringCapacity, inputChunkFrames: chunkFrames)
         let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(10))
         self.audioChunks = stream
