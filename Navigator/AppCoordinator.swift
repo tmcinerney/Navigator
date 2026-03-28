@@ -89,10 +89,18 @@ final class AppCoordinator {
 
     // AIDEV-NOTE: System instruction is neutral about screen sharing. The model
     // learns about screen sharing dynamically via text messages when frames are sent.
+    // AIDEV-NOTE: Anti-hallucination language is critical for screen sharing.
+    // Without explicit "don't make things up" instructions, Gemini will confabulate
+    // plausible-sounding text for anything it can't clearly read in the image.
     let defaultSystemInstruction = """
     A pair programming companion. You can hear the user via audio. \
-    The user may share their screen — when you receive an image, describe what you see \
-    and reference specific code, line numbers, and UI elements. \
+    The user may share their screen — when you receive an image, describe what you see. \
+    CRITICAL: If you cannot clearly read text in the image, say so honestly. \
+    Do NOT guess, fabricate, or fill in text you cannot actually see. \
+    Say "I can see there's text here but I can't read it clearly" rather than \
+    making up plausible-sounding content. If the user asks you to read something \
+    and you're not sure, tell them what you can see and what's unclear. \
+    Never invent names, code, or content that isn't clearly visible. \
     Keep responses concise and spoken — you're having a conversation, not writing \
     documentation. Be direct when you spot issues. Assume the user is a senior \
     engineer. Be friendly and helpful like a good colleague sitting next to them. \
