@@ -159,25 +159,80 @@ struct AudioTab: View {
 // MARK: - Screen Tab
 
 struct ScreenTab: View {
-    @AppStorage("captureWidth") private var captureWidth = 1280
+    @AppStorage("captureWidth") private var captureWidth = 768
     @AppStorage("jpegQuality") private var jpegQuality = 0.8
+    @AppStorage("screenShareMode") private var screenShareMode = "onDemand"
+    @AppStorage("autoSendInterval") private var autoSendInterval = 10.0
+    @AppStorage("changeSensitivity") private var changeSensitivity = 15.0
 
-    private let resolutionPresets: [(label: String, width: Int)] = [
-        ("640\u{00D7}480 (Low)", 640),
-        ("1280\u{00D7}720 (HD)", 1280),
-        ("1920\u{00D7}1080 (Full HD)", 1920),
+    private let resolutionPresets: [(label: String, width: Int, tokens: Int)] = [
+        ("768\u{00D7}432 (Token-efficient)", 768, 258),
+        ("1024\u{00D7}576 (Balanced)", 1024, 770),
+        ("1280\u{00D7}720 (HD)", 1280, 1026),
+        ("1920\u{00D7}1080 (Full HD)", 1920, 1794),
     ]
+
+    private var currentTokensPerFrame: Int {
+        resolutionPresets.first { $0.width == captureWidth }?.tokens ?? 258
+    }
+
+    /// Estimated frames available in a 30-minute session (~68K tokens for images)
+    private var estimatedFrameBudget: Int {
+        guard currentTokensPerFrame > 0 else { return 0 }
+        return 68_000 / currentTokensPerFrame
+    }
 
     var body: some View {
         Form {
+            Section("Sharing Mode") {
+                Picker("Mode", selection: $screenShareMode) {
+                    Text("On-demand").tag("onDemand")
+                    Text("Auto (change detection)").tag("auto")
+                }
+
+                if screenShareMode == "onDemand" {
+                    Text("Frames sent only when you ask (voice command or button). Most token-efficient.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Frames sent automatically when screen content changes. Uses more tokens but gives the AI continuous visual context.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if screenShareMode == "auto" {
+                Section("Auto-Send") {
+                    HStack {
+                        Text("Min interval")
+                        Slider(value: $autoSendInterval, in: 5...30, step: 1)
+                        Text("\(Int(autoSendInterval))s")
+                            .font(.caption)
+                            .frame(width: 30, alignment: .trailing)
+                    }
+
+                    HStack {
+                        Text("Sensitivity")
+                        Slider(value: $changeSensitivity, in: 5...30, step: 1)
+                        Text("\(Int(changeSensitivity))%")
+                            .font(.caption)
+                            .frame(width: 35, alignment: .trailing)
+                    }
+
+                    Text("Lower sensitivity sends more frames (detects smaller changes). Higher interval conserves tokens.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section("Capture Resolution") {
                 Picker("Resolution", selection: $captureWidth) {
                     ForEach(resolutionPresets, id: \.width) { preset in
-                        Text(preset.label).tag(preset.width)
+                        Text("\(preset.label) — ~\(preset.tokens) tokens").tag(preset.width)
                     }
                 }
 
-                Text("Higher resolution captures more detail but uses more bandwidth and tokens.")
+                Text("~\(currentTokensPerFrame) tokens/frame · ~\(estimatedFrameBudget) frames per 30-min session")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -193,16 +248,6 @@ struct ScreenTab: View {
                 Text("Lower quality reduces file size. 80% is a good balance for code readability.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-
-            Section("Mode") {
-                Text("On-demand: Frames are captured continuously but only sent to the AI when you ask (e.g., \"look at my screen\") or press the share button.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Text("Continuous mode (auto-send every frame) is planned for a future update when API session limits are relaxed.")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
             }
         }
         .formStyle(.grouped)

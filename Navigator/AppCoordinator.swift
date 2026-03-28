@@ -251,6 +251,13 @@ final class AppCoordinator {
     /// Start screen sharing — shows the window/display picker.
     func startScreenShare() async {
         do {
+            // Wire up auto-send callback before starting capture
+            screenCapture.onFrameReadyToSend = { [weak self] jpegData in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.autoSendFrame(jpegData)
+                }
+            }
             try await screenCapture.startWithPicker()
             print("[Navi] Screen sharing started: \(screenCapture.shareDescription)")
         } catch {
@@ -260,6 +267,7 @@ final class AppCoordinator {
 
     /// Stop screen sharing.
     func stopScreenShare() async {
+        screenCapture.onFrameReadyToSend = nil
         await screenCapture.stopCapturing()
         print("[Navi] Screen sharing stopped")
     }
@@ -294,6 +302,21 @@ final class AppCoordinator {
             print("[Navi] Sent screen frame: \(sizeKB)KB JPEG")
         } catch {
             print("[Navi] Error sending screen frame: \(error)")
+        }
+    }
+
+    /// Auto-send a screen frame detected by change detection.
+    /// AIDEV-NOTE: Called from ScreenCapture's onFrameReadyToSend callback when in auto mode.
+    /// Only sends if there's an active session. Logs frame size for diagnostics.
+    private func autoSendFrame(_ jpegData: Data) async {
+        guard let manager = sessionManager else { return }
+
+        do {
+            try await manager.sendVideo(jpegData)
+            let sizeKB = jpegData.count / 1024
+            print("[Navi] Auto-sent screen frame: \(sizeKB)KB JPEG (change detected)")
+        } catch {
+            print("[Navi] Error auto-sending screen frame: \(error)")
         }
     }
 

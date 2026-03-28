@@ -25,7 +25,7 @@ final class ScreenCapture: NSObject {
 
     /// Capture resolution. Width in pixels — height is calculated from aspect ratio.
     var captureWidth: Int {
-        get { UserDefaults.standard.integer(forKey: "captureWidth").clamped(to: 640...3840, default: 1280) }
+        get { UserDefaults.standard.integer(forKey: "captureWidth").clamped(to: 640...3840, default: 768) }
         set { UserDefaults.standard.set(newValue, forKey: "captureWidth") }
     }
 
@@ -37,6 +37,36 @@ final class ScreenCapture: NSObject {
         }
         set { UserDefaults.standard.set(Double(newValue), forKey: "jpegQuality") }
     }
+
+    /// Screen sharing mode: "onDemand" or "auto" (change detection).
+    var screenShareMode: String {
+        get { UserDefaults.standard.string(forKey: "screenShareMode") ?? "onDemand" }
+        set { UserDefaults.standard.set(newValue, forKey: "screenShareMode") }
+    }
+
+    /// Minimum seconds between auto-sends (only used in auto mode).
+    var autoSendInterval: Double {
+        get {
+            let stored = UserDefaults.standard.double(forKey: "autoSendInterval")
+            return stored > 0 ? stored : 10.0
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "autoSendInterval") }
+    }
+
+    /// JPEG size difference threshold (%) to consider a frame "changed".
+    var changeSensitivity: Double {
+        get {
+            let stored = UserDefaults.standard.double(forKey: "changeSensitivity")
+            return stored > 0 ? stored : 15.0
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "changeSensitivity") }
+    }
+
+    // MARK: - Auto-send Callback
+
+    /// Called when change detection determines a frame should be sent (auto mode only).
+    /// Set by AppCoordinator to wire up the sending logic.
+    var onFrameReadyToSend: ((Data) -> Void)?
 
     // MARK: - Private
 
@@ -93,6 +123,7 @@ final class ScreenCapture: NSObject {
         } catch {
             print("[ScreenCapture] Error stopping capture: \(error)")
         }
+        streamOutput?.resetChangeDetection()
         stream = nil
         streamOutput = nil
         contentFilter = nil
@@ -172,11 +203,18 @@ final class ScreenCapture: NSObject {
         // Queue depth of 1 — we only need the latest frame
         config.queueDepth = 1
 
-        let outputHandler = StreamOutputHandler { [weak self] jpegData in
-            Task { @MainActor in
-                self?.latestFrame = jpegData
+        let outputHandler = StreamOutputHandler(
+            onFrame: { [weak self] jpegData in
+                Task { @MainActor in
+                    self?.latestFrame = jpegData
+                }
+            },
+            onSignificantChange: { [weak self] jpegData in
+                Task { @MainActor in
+                    self?.onFrameReadyToSend?(jpegData)
+                }
             }
-        }
+        )
         self.streamOutput = outputHandler
         self.contentFilter = filter
 
@@ -227,16 +265,23 @@ private class PickerObserver: NSObject, SCContentSharingPickerObserver {
 // MARK: - Stream Output Handler
 
 /// Receives CMSampleBuffers from ScreenCaptureKit and converts to JPEG.
+/// AIDEV-NOTE: Also handles change detection for auto-send mode. Compares JPEG data
+/// size between frames — if the size difference exceeds the sensitivity threshold
+/// and the throttle interval has elapsed, calls onSignificantChange with the frame data.
+/// JPEG size comparison is cheap (no pixel access) and catches all meaningful changes
+/// (new window, scrolling, typing) while ignoring insignificant ones (cursor blink).
 private class StreamOutputHandler: NSObject, SCStreamOutput {
 
-    private let jpegQuality: CGFloat
     private let onFrame: (Data) -> Void
+    private let onSignificantChange: ((Data) -> Void)?
 
-    init(jpegQuality: CGFloat = 0.8, onFrame: @escaping (Data) -> Void) {
-        self.jpegQuality = UserDefaults.standard.double(forKey: "jpegQuality") > 0
-            ? CGFloat(UserDefaults.standard.double(forKey: "jpegQuality"))
-            : 0.8
+    // Change detection state
+    private var lastSentFrameSize: Int = 0
+    private var lastSendTime: CFAbsoluteTime = 0
+
+    init(onFrame: @escaping (Data) -> Void, onSignificantChange: ((Data) -> Void)? = nil) {
         self.onFrame = onFrame
+        self.onSignificantChange = onSignificantChange
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -247,6 +292,10 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
         let context = CIContext()
         guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return }
 
+        // Read JPEG quality from UserDefaults (can change between frames via settings)
+        let quality = UserDefaults.standard.double(forKey: "jpegQuality")
+        let jpegQuality = quality > 0 ? CGFloat(quality) : 0.8
+
         // Convert CGImage to JPEG Data
         let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
         guard let jpegData = bitmapRep.representation(
@@ -254,7 +303,42 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
             properties: [.compressionFactor: jpegQuality]
         ) else { return }
 
+        // Always update the latest frame (for on-demand grabFrame())
         onFrame(jpegData)
+
+        // Change detection for auto-send mode
+        if let onChange = onSignificantChange {
+            let mode = UserDefaults.standard.string(forKey: "screenShareMode") ?? "onDemand"
+            guard mode == "auto" else { return }
+
+            let now = CFAbsoluteTimeGetCurrent()
+            let interval = UserDefaults.standard.double(forKey: "autoSendInterval")
+            let minInterval = interval > 0 ? interval : 10.0
+            guard now - lastSendTime >= minInterval else { return }
+
+            let sensitivity = UserDefaults.standard.double(forKey: "changeSensitivity")
+            let threshold = sensitivity > 0 ? sensitivity / 100.0 : 0.15
+
+            let currentSize = jpegData.count
+            let sizeDiff: Double
+            if lastSentFrameSize > 0 {
+                sizeDiff = abs(Double(currentSize - lastSentFrameSize)) / Double(lastSentFrameSize)
+            } else {
+                sizeDiff = 1.0  // First frame always counts as changed
+            }
+
+            if sizeDiff >= threshold {
+                lastSentFrameSize = currentSize
+                lastSendTime = now
+                onChange(jpegData)
+            }
+        }
+    }
+
+    /// Reset change detection state (e.g., when stopping capture).
+    func resetChangeDetection() {
+        lastSentFrameSize = 0
+        lastSendTime = 0
     }
 }
 
