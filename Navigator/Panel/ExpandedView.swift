@@ -30,6 +30,19 @@ struct ExpandedView: View {
                     .foregroundStyle(statusLabelColor)
             }
 
+            if coordinator.screenCapture.isCapturing {
+                HStack(spacing: 4) {
+                    Image(systemName: "display")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.green.opacity(0.7))
+                    Text(coordinator.screenCapture.shareDescription)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.green.opacity(0.5))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+
             Spacer()
 
             // Collapse chevron
@@ -92,14 +105,17 @@ struct ExpandedView: View {
                     action: { coordinator.toggleMute() }
                 )
 
-                // Screen share (Phase 3)
+                // Screen share
                 ControlButton(
-                    systemName: "display",
-                    isActive: false,
+                    systemName: coordinator.screenCapture.isCapturing ? "display.badge.checkmark" : "display",
+                    isActive: coordinator.screenCapture.isCapturing,
                     activeColor: .green,
-                    tooltip: "Screen sharing (coming soon)",
-                    isEnabled: false,
-                    action: {}
+                    tooltip: coordinator.screenCapture.isCapturing
+                        ? "Stop sharing: \(coordinator.screenCapture.shareDescription)"
+                        : "Share screen",
+                    action: {
+                        Task { await coordinator.toggleScreenShare() }
+                    }
                 )
 
                 // Transcript toggle
