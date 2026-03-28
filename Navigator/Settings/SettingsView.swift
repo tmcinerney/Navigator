@@ -15,6 +15,9 @@ struct SettingsView: View {
             AudioTab()
                 .tabItem { Label("Audio", systemImage: "speaker.wave.2") }
 
+            ScreenTab()
+                .tabItem { Label("Screen", systemImage: "display") }
+
             PersonalityTab(coordinator: coordinator)
                 .tabItem { Label("Personality", systemImage: "person.crop.circle") }
         }
@@ -147,6 +150,59 @@ struct AudioTab: View {
                     .foregroundStyle(.secondary)
             } header: {
                 Text("Devices")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Screen Tab
+
+struct ScreenTab: View {
+    @AppStorage("captureWidth") private var captureWidth = 1280
+    @AppStorage("jpegQuality") private var jpegQuality = 0.8
+
+    private let resolutionPresets: [(label: String, width: Int)] = [
+        ("640\u{00D7}480 (Low)", 640),
+        ("1280\u{00D7}720 (HD)", 1280),
+        ("1920\u{00D7}1080 (Full HD)", 1920),
+    ]
+
+    var body: some View {
+        Form {
+            Section("Capture Resolution") {
+                Picker("Resolution", selection: $captureWidth) {
+                    ForEach(resolutionPresets, id: \.width) { preset in
+                        Text(preset.label).tag(preset.width)
+                    }
+                }
+
+                Text("Higher resolution captures more detail but uses more bandwidth and tokens.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("JPEG Quality") {
+                HStack {
+                    Slider(value: $jpegQuality, in: 0.3...1.0, step: 0.1)
+                    Text("\(Int(jpegQuality * 100))%")
+                        .font(.caption)
+                        .frame(width: 35, alignment: .trailing)
+                }
+
+                Text("Lower quality reduces file size. 80% is a good balance for code readability.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Mode") {
+                Text("On-demand: Frames are captured continuously but only sent to the AI when you ask (e.g., \"look at my screen\") or press the share button.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("Continuous mode (auto-send every frame) is planned for a future update when API session limits are relaxed.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
             }
         }
         .formStyle(.grouped)
