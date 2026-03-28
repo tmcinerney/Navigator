@@ -34,6 +34,21 @@ public struct RealtimeVideoInput: Codable, Sendable {
     // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
+/// Wrapper for sending text to the Gemini Live API via realtimeInput.
+/// AIDEV-NOTE: gemini-3.1+ supports realtimeInput.text for mid-session text.
+/// clientContent is restricted to initial history seeding only on 3.1.
+public struct RealtimeTextInput: Codable, Sendable {
+    public let realtimeInput: RealtimeTextPayload
+
+    public init(text: String) {
+        self.realtimeInput = RealtimeTextPayload(text: text)
+    }
+}
+
+public struct RealtimeTextPayload: Codable, Sendable {
+    public let text: String
+}
+
 public struct RealtimeInputPayload: Codable, Sendable {
     public let audio: BlobData
 }

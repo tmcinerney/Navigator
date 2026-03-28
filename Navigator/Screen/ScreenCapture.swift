@@ -21,6 +21,10 @@ final class ScreenCapture: NSObject {
     /// The latest captured frame as JPEG data, ready to send.
     private(set) var latestFrame: Data?
 
+    /// The latest captured frame as CGImage for OCR processing.
+    /// AIDEV-NOTE: Stored alongside JPEG so OCR runs only at send time, not every capture.
+    private(set) var latestCGImage: CGImage?
+
     // MARK: - Configuration
 
     /// Capture resolution. Width in pixels — height is calculated from aspect ratio.
@@ -130,6 +134,7 @@ final class ScreenCapture: NSObject {
         isCapturing = false
         shareDescription = ""
         latestFrame = nil
+        latestCGImage = nil
     }
 
     /// Get the latest frame as JPEG data. Returns nil if no frame captured yet.
@@ -204,12 +209,13 @@ final class ScreenCapture: NSObject {
         config.queueDepth = 1
 
         let outputHandler = StreamOutputHandler(
-            onFrame: { [weak self] jpegData in
+            onFrame: { [weak self] jpegData, cgImage in
                 Task { @MainActor in
                     self?.latestFrame = jpegData
+                    self?.latestCGImage = cgImage
                 }
             },
-            onSignificantChange: { [weak self] jpegData in
+            onSignificantChange: { [weak self] jpegData, cgImage in
                 Task { @MainActor in
                     self?.onFrameReadyToSend?(jpegData)
                 }
@@ -272,14 +278,14 @@ private class PickerObserver: NSObject, SCContentSharingPickerObserver {
 /// (new window, scrolling, typing) while ignoring insignificant ones (cursor blink).
 private class StreamOutputHandler: NSObject, SCStreamOutput {
 
-    private let onFrame: (Data) -> Void
-    private let onSignificantChange: ((Data) -> Void)?
+    private let onFrame: (Data, CGImage) -> Void
+    private let onSignificantChange: ((Data, CGImage) -> Void)?
 
     // Change detection state
     private var lastSentFrameSize: Int = 0
     private var lastSendTime: CFAbsoluteTime = 0
 
-    init(onFrame: @escaping (Data) -> Void, onSignificantChange: ((Data) -> Void)? = nil) {
+    init(onFrame: @escaping (Data, CGImage) -> Void, onSignificantChange: ((Data, CGImage) -> Void)? = nil) {
         self.onFrame = onFrame
         self.onSignificantChange = onSignificantChange
     }
@@ -304,7 +310,7 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
         ) else { return }
 
         // Always update the latest frame (for on-demand grabFrame())
-        onFrame(jpegData)
+        onFrame(jpegData, cgImage)
 
         // Change detection for auto-send mode
         if let onChange = onSignificantChange {
@@ -330,7 +336,7 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
             if sizeDiff >= threshold {
                 lastSentFrameSize = currentSize
                 lastSendTime = now
-                onChange(jpegData)
+                onChange(jpegData, cgImage)
             }
         }
     }

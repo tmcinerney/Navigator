@@ -57,6 +57,13 @@ final class AppCoordinator {
     let screenCapture = ScreenCapture()
     private var sessionManager: SessionManager?
 
+    // MARK: - Screen Context
+
+    /// Last OCR text sent to Gemini — used to avoid resending identical content.
+    /// AIDEV-NOTE: Full OCR text is expensive (~700+ tokens). Only re-send when it
+    /// changes meaningfully. Selected text and metadata are always sent (tiny).
+    private var lastSentOCRText: String?
+
     // MARK: - Tasks
 
     private var audioSendTask: Task<Void, Never>?
@@ -87,23 +94,34 @@ final class AppCoordinator {
         return override
     }
 
-    // AIDEV-NOTE: System instruction is neutral about screen sharing. The model
-    // learns about screen sharing dynamically via text messages when frames are sent.
-    // AIDEV-NOTE: Anti-hallucination language is critical for screen sharing.
-    // Without explicit "don't make things up" instructions, Gemini will confabulate
-    // plausible-sounding text for anything it can't clearly read in the image.
-    let defaultSystemInstruction = """
-    A pair programming companion. You can hear the user via audio. \
-    The user may share their screen — when you receive an image, describe what you see. \
-    CRITICAL: If you cannot clearly read text in the image, say so honestly. \
-    Do NOT guess, fabricate, or fill in text you cannot actually see. \
-    Say "I can see there's text here but I can't read it clearly" rather than \
-    making up plausible-sounding content. If the user asks you to read something \
-    and you're not sure, tell them what you can see and what's unclear. \
-    Never invent names, code, or content that isn't clearly visible. \
-    Keep responses concise and spoken — you're having a conversation, not writing \
-    documentation. Be direct when you spot issues. Assume the user is a senior \
-    engineer. Be friendly and helpful like a good colleague sitting next to them. \
+    // AIDEV-NOTE: System instructions are split into core (immutable) and persona (user-configurable).
+    // Core instructions define how the model processes screen context, handles OCR text,
+    // and avoids hallucination. These must always be present regardless of user settings.
+    // The persona section is what the user can customize (personality, tone, domain focus).
+
+    /// Core system instructions — always included, not user-modifiable.
+    /// Defines screen context handling, anti-hallucination rules, and response format.
+    private let coreSystemInstruction = """
+    You can hear the user via audio. \
+    The user may share their screen — when you receive an image, it shows their screen. \
+    You will also receive text messages prefixed with "[Screen context]" containing: \
+    the application name and window title, any text the user has selected/highlighted, \
+    and OCR-extracted text from the screen. \
+    When "Selected text" is present, it is EXACTLY what the user has highlighted — \
+    if they say "this", "this code", or "what I have selected", that is what they mean. \
+    The "Screen text" section is OCR-extracted and is accurate ground truth for all text, \
+    code, variable names, error messages, and terminal output. Use the image for visual \
+    layout and spatial context, but rely on the extracted text for precise content. \
+    If you receive an image without accompanying text, describe what you can see but \
+    do NOT guess or fabricate text you cannot clearly read. \
+    Keep responses concise and spoken — you're having a conversation, not writing documentation.
+    """
+
+    /// Default persona — used when the user hasn't set a custom one.
+    let defaultPersona = """
+    A pair programming companion. Be direct when you spot issues. \
+    Assume the user is a senior engineer. Be friendly and helpful like a good \
+    colleague sitting next to them. \
     When the session starts, greet the user briefly and ask what they're working on.
     """
 
@@ -148,10 +166,8 @@ final class AppCoordinator {
 
         // Read settings from UserDefaults (@AppStorage writes here)
         let voiceName = UserDefaults.standard.string(forKey: "selectedVoice") ?? "Puck"
-        let customInstruction = UserDefaults.standard.string(forKey: "systemInstruction")
-        let baseInstruction = (customInstruction?.isEmpty ?? true)
-            ? defaultSystemInstruction
-            : customInstruction!
+        let customPersona = UserDefaults.standard.string(forKey: "systemInstruction")
+        let persona = (customPersona?.isEmpty ?? true) ? defaultPersona : customPersona!
         // AIDEV-NOTE: Identity prefix and language hint are always prepended.
         // Native audio models don't support speechConfig.languageCode, so language
         // must be controlled via system instructions (per Google's recommendation).
@@ -170,7 +186,9 @@ final class AppCoordinator {
         let timeString = formatter.string(from: now) // e.g. "6:10 PM"
         let timezone = TimeZone.current.identifier    // e.g. "America/Los_Angeles"
         let timeContext = "The current time is \(timeString) (\(timezone)). "
-        let systemInstruction = "You are \(assistantName). \(languageHint)\(timeContext)\(baseInstruction)"
+        // AIDEV-NOTE: Assemble instruction as: identity + language + time + persona + core.
+        // Persona is user-configurable; core instructions are immutable system behavior.
+        let systemInstruction = "You are \(assistantName). \(languageHint)\(timeContext)\(persona) \(coreSystemInstruction)"
 
         do {
             print("[Navi] Connecting to Gemini Live API (voice: \(voiceName), lang: \(language))...")
@@ -213,6 +231,7 @@ final class AppCoordinator {
         // AIDEV-NOTE: Must reset before next session or send loop permanently suppresses audio
         isNaviSpeaking = false
         isMuted = false
+        lastSentOCRText = nil
 
         voiceProcessor.stop()
         await screenCapture.stopCapturing()
@@ -258,6 +277,18 @@ final class AppCoordinator {
 
     /// Start screen sharing — shows the window/display picker.
     func startScreenShare() async {
+        // Request Accessibility permission on first screen share (for selected text extraction).
+        // AIDEV-NOTE: This shows the system prompt once. If denied, AX features degrade
+        // gracefully — OCR still works, we just can't read selected text.
+        if ScreenAccessibility.isAuthorized {
+            print("[Navi] Accessibility: authorized ✓")
+        } else {
+            print("[Navi] Accessibility: NOT authorized — requesting permission...")
+            ScreenAccessibility.requestPermission()
+            // Check again after a brief delay (user may have approved immediately)
+            print("[Navi] Accessibility: after request — authorized=\(ScreenAccessibility.isAuthorized)")
+        }
+
         do {
             // Wire up auto-send callback before starting capture
             screenCapture.onFrameReadyToSend = { [weak self] jpegData in
@@ -291,6 +322,9 @@ final class AppCoordinator {
 
     /// Send the latest screen frame to Gemini (on-demand).
     /// Called when the user says "look at my screen" or presses the screen share send button.
+    /// AIDEV-NOTE: Sends both the video frame AND OCR-extracted text via realtimeInput.
+    /// The video gives spatial/layout context; the OCR text gives accurate text content.
+    /// Both use realtimeInput (not clientContent, which disconnects on 3.1+).
     func sendScreenFrame() async {
         guard let frame = screenCapture.grabFrame() else {
             print("[Navi] No screen frame available to send")
@@ -302,12 +336,14 @@ final class AppCoordinator {
         }
 
         do {
-            // AIDEV-NOTE: Send only the video frame via realtimeInput. Do NOT send a
-            // clientContent text turn — it crashes the WebSocket during active generation.
-            // The system instruction already tells the model to describe images it receives.
             try await manager.sendVideo(frame)
             let sizeKB = frame.count / 1024
             print("[Navi] Sent screen frame: \(sizeKB)KB JPEG")
+
+            // Run OCR and send extracted text alongside the image
+            if let cgImage = screenCapture.latestCGImage {
+                await sendScreenContext(for: cgImage, via: manager)
+            }
         } catch {
             print("[Navi] Error sending screen frame: \(error)")
         }
@@ -323,8 +359,69 @@ final class AppCoordinator {
             try await manager.sendVideo(jpegData)
             let sizeKB = jpegData.count / 1024
             print("[Navi] Auto-sent screen frame: \(sizeKB)KB JPEG (change detected)")
+
+            // Run OCR and send extracted text alongside the image
+            if let cgImage = screenCapture.latestCGImage {
+                await sendScreenContext(for: cgImage, via: manager)
+            }
         } catch {
             print("[Navi] Error auto-sending screen frame: \(error)")
+        }
+    }
+
+    /// Build and send screen context to Gemini: AX metadata + selected text + OCR.
+    /// AIDEV-NOTE: Selected text and app metadata are always sent (high value, low cost).
+    /// Full OCR text is only re-sent when it changes meaningfully (avoids burning context).
+    private func sendScreenContext(for cgImage: CGImage, via manager: SessionManager) async {
+        var sections: [String] = []
+
+        // 1. Accessibility: app metadata + selected text (fast, ~1-5ms)
+        let axAuthorized = ScreenAccessibility.isAuthorized
+        let axContext = axAuthorized ? ScreenAccessibility.getFocusedAppContext() : nil
+        if let ctx = axContext {
+            sections.append("Application: \(ctx.appName)")
+            if let title = ctx.windowTitle {
+                sections.append("Window: \(title)")
+            }
+            if let selected = ctx.selectedText {
+                sections.append("Selected text:\n\(selected)")
+                print("[Navi] AX selected text: \(selected.count) chars")
+            } else {
+                print("[Navi] AX: app=\(ctx.appName), window=\(ctx.windowTitle ?? "nil"), selection=none")
+            }
+        } else {
+            print("[Navi] AX: \(axAuthorized ? "authorized but no context" : "not authorized — skipping")")
+        }
+
+        // 2. OCR: full screen text (slower, ~50-200ms, only if changed)
+        let ocrText = await ScreenOCR.extractText(from: cgImage)
+        var ocrIncluded = false
+        if let text = ocrText {
+            if text != lastSentOCRText {
+                sections.append("Screen text:\n\(text)")
+                lastSentOCRText = text
+                ocrIncluded = true
+            }
+        }
+
+        guard !sections.isEmpty else {
+            print("[Navi] Screen context: nothing to send")
+            return
+        }
+
+        do {
+            let context = "[Screen context]\n" + sections.joined(separator: "\n---\n")
+            try await manager.sendRealtimeText(context)
+
+            // Log what was included
+            let parts = [
+                axContext?.appName != nil ? "app" : nil,
+                axContext?.selectedText != nil ? "selection" : nil,
+                ocrIncluded ? "ocr(\(ocrText?.count ?? 0))" : nil
+            ].compactMap { $0 }
+            print("[Navi] Sent screen context: \(parts.joined(separator: "+"))")
+        } catch {
+            print("[Navi] Error sending screen context: \(error)")
         }
     }
 

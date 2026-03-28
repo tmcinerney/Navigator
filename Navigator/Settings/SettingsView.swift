@@ -275,7 +275,7 @@ struct PersonalityTab: View {
                         .frame(minHeight: 100)
 
                     if systemInstruction.isEmpty {
-                        Text(coordinator.defaultSystemInstruction)
+                        Text(coordinator.defaultPersona)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 5)
@@ -293,14 +293,14 @@ struct PersonalityTab: View {
 
                     Spacer()
 
-                    Text(systemInstruction.isEmpty ? "Using default" : "Custom instruction")
+                    Text(systemInstruction.isEmpty ? "Using default" : "Custom persona")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("System Instruction")
+                Text("Persona")
             } footer: {
-                Text("Leave blank to use the default. The identity prefix (\"You are \(assistantName)\") is always prepended automatically.")
+                Text("Customize personality and tone. Leave blank for default. Core instructions (screen context, language, anti-hallucination) are always included automatically.")
             }
         }
         .formStyle(.grouped)

@@ -91,9 +91,18 @@ public actor SessionManager {
 
     /// Send a text message to the model during the session.
     /// Used for greeting prompts, screen context, etc.
+    /// AIDEV-NOTE: Uses clientContent — only works for initial history seeding on 3.1+.
+    /// For mid-session text, use sendRealtimeText() instead.
     public func sendText(_ text: String) async throws {
         let message = ClientContentMessage(text: text)
         try await transport.send(message)
+    }
+
+    /// Send text via realtimeInput (mid-session safe on gemini-3.1+).
+    /// Used for OCR text context alongside screen frames.
+    public func sendRealtimeText(_ text: String) async throws {
+        let input = RealtimeTextInput(text: text)
+        try await transport.send(input)
     }
 
     /// Send a screen capture frame (JPEG).
