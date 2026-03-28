@@ -616,3 +616,13 @@ This spec was reviewed by GPT-5.2 (critical stance) and Gemini 3 Pro (neutral st
 3. **Echo mitigation needed:** Without AEC, mic picks up speaker output. Added `isNaviSpeaking` flag to suppress mic sending during playback. Barge-in disabled as trade-off.
 
 **Phase 1 status:** Complete. End-to-end voice conversation works. 21 tests pass.
+
+**Phase 2 bugs found and fixed:**
+1. **generationComplete vs turnComplete:** Newer Gemini API versions send `generationComplete` instead of `turnComplete` to signal end of model output. Must handle both — without it, `isNaviSpeaking` stays true permanently, suppressing all mic audio.
+2. **AsyncStream shutdown cascade:** Both `messageContinuation.finish()` (WebSocketTransport) and `eventContinuation.finish()` (SessionManager) must be called on disconnect. Without this, `for await` loops hang forever, preventing clean reconnection.
+3. **Native audio models reject `speechConfig.languageCode`:** Server accepts setup then immediately closes connection. `TranscriptionConfig` must also remain an empty struct. Language is controlled entirely via system instructions.
+4. **Transient first-connection failures:** Server sometimes closes WebSocket immediately after `setupComplete` (possibly rate limiting). Added auto-retry: if disconnect within 5s, retry up to 2x with 1s delay.
+5. **Model hallucinates screen awareness:** System instruction claimed Navi could see the screen (Phase 3 feature). Model was hallucinating screen context. Removed screen-sharing claims, added "You cannot see the user's screen."
+6. **Model has no clock:** Hallucinates times. Now injects current time + timezone into system instruction at session start.
+
+**Phase 2 status:** Complete. Full UI with NSPanel vibrancy, pill/expanded/transcript states, settings, language control, session stability. Latest commit: 90cee57.
