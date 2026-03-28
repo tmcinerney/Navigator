@@ -45,6 +45,7 @@ final class AppCoordinator {
     let authProvider = AuthProvider()
     let audioCapture = AudioCapture()
     let audioPlayback = AudioPlayback()
+    let screenCapture = ScreenCapture()
     private var sessionManager: SessionManager?
     // AIDEV-NOTE: Single shared AVAudioEngine for both capture and playback.
     // Two separate engines conflict on the same hardware, causing -10877 errors.
@@ -80,13 +81,13 @@ final class AppCoordinator {
         return override
     }
 
-    // AIDEV-NOTE: Screen sharing is Phase 3 — do NOT add screen/vision claims here until implemented.
+    // AIDEV-NOTE: Screen awareness claim is injected dynamically in startSession()
+    // based on whether screen sharing is active. Do NOT add static screen claims here.
     let defaultSystemInstruction = """
     A pair programming companion. You can hear the user via audio. \
     Keep responses concise and spoken — you're having a conversation, not writing \
     documentation. Be direct when you spot issues. Assume the user is a senior \
-    engineer. You cannot see the user's screen. Be friendly and helpful like a good \
-    colleague sitting next to them.
+    engineer. Be friendly and helpful like a good colleague sitting next to them.
     """
 
     // MARK: - Session Lifecycle
@@ -146,7 +147,13 @@ final class AppCoordinator {
         let timeString = formatter.string(from: now) // e.g. "6:10 PM"
         let timezone = TimeZone.current.identifier    // e.g. "America/Los_Angeles"
         let timeContext = "The current time is \(timeString) (\(timezone)). "
-        let systemInstruction = "You are \(assistantName). \(languageHint)\(timeContext)\(baseInstruction)"
+        let screenContext: String
+        if screenCapture.isCapturing {
+            screenContext = "You can see the user's screen (shared via \(screenCapture.shareDescription)). When they ask you to look at their screen, reference specific code, line numbers, and UI elements you can see. "
+        } else {
+            screenContext = "You cannot see the user's screen. "
+        }
+        let systemInstruction = "You are \(assistantName). \(languageHint)\(timeContext)\(screenContext)\(baseInstruction)"
 
         do {
             print("[Navi] Connecting to Gemini Live API (voice: \(voiceName), lang: \(language))...")
@@ -207,6 +214,7 @@ final class AppCoordinator {
 
         audioCapture.stop()
         audioPlayback.stop()
+        await screenCapture.stopCapturing()
         sharedAudioEngine?.stop()
         sharedAudioEngine = nil
         await sessionManager?.stop()
@@ -244,6 +252,54 @@ final class AppCoordinator {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                 panelState = isTranscriptVisible ? .expandedWithTranscript : .expanded
             }
+        }
+    }
+
+    // MARK: - Screen Sharing
+
+    /// Start screen sharing — shows the window/display picker.
+    func startScreenShare() async {
+        do {
+            try await screenCapture.startWithPicker()
+            print("[Navi] Screen sharing started: \(screenCapture.shareDescription)")
+        } catch {
+            print("[Navi] Screen share error: \(error)")
+        }
+    }
+
+    /// Stop screen sharing.
+    func stopScreenShare() async {
+        await screenCapture.stopCapturing()
+        print("[Navi] Screen sharing stopped")
+    }
+
+    /// Toggle screen sharing on/off.
+    func toggleScreenShare() async {
+        if screenCapture.isCapturing {
+            await stopScreenShare()
+        } else {
+            await startScreenShare()
+        }
+    }
+
+    /// Send the latest screen frame to Gemini (on-demand).
+    /// Called when the user says "look at my screen" or presses the screen share send button.
+    func sendScreenFrame() async {
+        guard let frame = screenCapture.grabFrame() else {
+            print("[Navi] No screen frame available to send")
+            return
+        }
+        guard let manager = sessionManager else {
+            print("[Navi] No active session — cannot send frame")
+            return
+        }
+
+        do {
+            try await manager.sendVideo(frame)
+            let sizeKB = frame.count / 1024
+            print("[Navi] Sent screen frame: \(sizeKB)KB JPEG")
+        } catch {
+            print("[Navi] Error sending screen frame: \(error)")
         }
     }
 
@@ -320,6 +376,16 @@ final class AppCoordinator {
         case .inputTranscription(let text):
             print("[Navi] You: \(text)")
             appendTranscript(speaker: "You", text: text)
+
+            // Auto-send screen frame when user asks Navi to look
+            if screenCapture.isCapturing {
+                let lower = text.lowercased()
+                if lower.contains("look at") || lower.contains("see my screen")
+                    || lower.contains("check my screen") || lower.contains("what's on my screen")
+                    || lower.contains("can you see") {
+                    await sendScreenFrame()
+                }
+            }
 
         case .outputTranscription(let text):
             print("[Navi] \(assistantName): \(text)")
