@@ -1,4 +1,3 @@
-import AVFAudio
 import Foundation
 import GeminiLiveClient
 import SwiftUI
@@ -34,34 +33,29 @@ final class AppCoordinator {
     /// drops when switching from Navi's output to user's mic input.
     var activeAudioLevel: CGFloat {
         if isNaviSpeaking {
-            return CGFloat(audioPlayback.currentLevel)
+            return CGFloat(voiceProcessor.outputLevel)
         } else if sessionState == .connected {
-            return min(CGFloat(audioCapture.currentLevel) * 1.8, 1.0)
+            return min(CGFloat(voiceProcessor.inputLevel) * 1.8, 1.0)
         } else {
             return 0
         }
     }
 
-    // AIDEV-NOTE: isMuted controls whether mic audio is sent to Gemini. The audio
-    // engine keeps running so the AsyncStream stays alive and the send loop doesn't
-    // terminate. Previous approach (stopping AudioCapture) killed the stream and the
-    // send loop never recovered on unmute.
+    // AIDEV-NOTE: isMuted controls whether mic audio is sent to Gemini. The VPIO
+    // keeps running so the AsyncStream stays alive and the send loop doesn't
+    // terminate.
     private(set) var isMuted = false
 
     // AIDEV-NOTE: Tracks whether Navi is actively generating audio output.
-    // Used for UI state (waveform animation, etc.).
+    // Used for activeAudioLevel (switching waveform between input/output display).
     private var isNaviSpeaking = false
 
     // MARK: - Components
 
     let authProvider = AuthProvider()
-    let audioCapture = AudioCapture()
-    let audioPlayback = AudioPlayback()
+    let voiceProcessor = VoiceProcessor()
     let screenCapture = ScreenCapture()
     private var sessionManager: SessionManager?
-    // AIDEV-NOTE: Single shared AVAudioEngine for both capture and playback.
-    // Two separate engines conflict on the same hardware, causing -10877 errors.
-    private var sharedAudioEngine: AVAudioEngine?
 
     // MARK: - Tasks
 
@@ -179,33 +173,9 @@ final class AppCoordinator {
             )
             print("[Navi] WebSocket connected, setup message sent")
 
-            // AIDEV-NOTE: Single shared AVAudioEngine for both capture and playback.
-            // Using two separate engines caused hardware conflicts (-10877, HALC errors)
-            // because they fought over the same hardware I/O context.
-            let engine = AVAudioEngine()
-            self.sharedAudioEngine = engine
-
-            // AIDEV-NOTE: Voice processing (AEC) via setVoiceProcessingEnabled is disabled.
-            // On macOS, VP creates an internal aggregate device combining mic + speaker.
-            // If I/O channel counts or sample rates don't match (common with built-in audio),
-            // engine.start() fails with -10875, AND the failed VP attempt poisons the
-            // CoreAudio system state — subsequent engines inherit corrupted routing.
-            // Manual echo suppression (drop mic chunks during playback + cooldown) is used instead.
-            // Future: implement VPIO AudioUnit directly for proper AEC (Phase 4/5).
-
-            // Configure playback (attaches player node)
-            print("[Navi] Configuring audio playback...")
-            audioPlayback.start(engine: engine)
-
-            // Configure capture (installs input tap, creates converter)
-            print("[Navi] Configuring audio capture...")
-            try audioCapture.start(engine: engine)
-
-            // Start the single engine — drives both capture and playback
-            print("[Navi] Starting shared audio engine...")
-            try engine.start()
-            audioPlayback.play()
-            print("[Navi] Audio engine running (echo suppression: drop chunks during playback + 2s cooldown)")
+            // Start VPIO AudioUnit — handles both mic capture and speaker playback
+            // with hardware echo cancellation (AEC) built in.
+            try voiceProcessor.start()
 
             sessionState = .connected
             sessionConnectedAt = Date()
@@ -236,11 +206,8 @@ final class AppCoordinator {
         isNaviSpeaking = false
         isMuted = false
 
-        audioCapture.stop()
-        audioPlayback.stop()
+        voiceProcessor.stop()
         await screenCapture.stopCapturing()
-        sharedAudioEngine?.stop()
-        sharedAudioEngine = nil
         await sessionManager?.stop()
         sessionManager = nil
         sessionState = .disconnected
@@ -387,40 +354,24 @@ final class AppCoordinator {
     private func startAudioSendLoop(manager: SessionManager) {
         audioSendTask = Task {
             var sendCount = 0
-            var suppressCount = 0
+            var muteLogCount = 0
             print("[Navi] Audio send loop started, waiting for chunks...")
-            for await chunk in audioCapture.audioChunks {
+            // AIDEV-NOTE: No manual echo suppression needed — VPIO provides hardware AEC.
+            // The mic stream already has echo cancelled by the AudioUnit.
+            for await chunk in voiceProcessor.audioChunks {
                 guard !Task.isCancelled else { break }
 
                 // Mute: skip entirely (user-intentional)
                 if isMuted {
-                    suppressCount += 1
-                    if suppressCount == 1 || suppressCount % 100 == 0 {
-                        print("[Navi] Suppressed chunk #\(suppressCount) (muted)")
+                    muteLogCount += 1
+                    if muteLogCount == 1 || muteLogCount % 100 == 0 {
+                        print("[Navi] Muted chunk #\(muteLogCount)")
                     }
                     continue
                 }
-
-                // AIDEV-NOTE: Manual echo suppression — drop mic chunks while Navi
-                // is playing audio + 2s cooldown after the last buffer was scheduled.
-                // Key insight: turnComplete/generationComplete fires BEFORE all queued
-                // audio buffers finish playing through the speaker. So we key off the
-                // actual last buffer schedule time, not the turn-complete signal.
-                // We DROP chunks (not send silence) because silence→real audio transitions
-                // trigger the server's VAD and cause phantom transcriptions.
-                if let lastScheduled = audioPlayback.lastBufferScheduledAt,
-                   Date().timeIntervalSince(lastScheduled) < 2.0 {
-                    suppressCount += 1
-                    if suppressCount == 1 || suppressCount % 100 == 0 {
-                        let elapsed = String(format: "%.1f", Date().timeIntervalSince(lastScheduled))
-                        print("[Navi] Suppressed chunk #\(suppressCount) (playback \(elapsed)s ago)")
-                    }
-                    continue
-                }
-
-                if suppressCount > 0 {
-                    print("[Navi] Mic resumed after \(suppressCount) silent chunks")
-                    suppressCount = 0
+                if muteLogCount > 0 {
+                    print("[Navi] Unmuted after \(muteLogCount) chunks")
+                    muteLogCount = 0
                 }
 
                 try? await manager.sendAudio(chunk)
@@ -462,7 +413,7 @@ final class AppCoordinator {
         case .audioOutput(let data):
             print("[Navi] Received audio output: \(data.count) bytes")
             isNaviSpeaking = true
-            audioPlayback.schedule(data)
+            voiceProcessor.schedule(data)
 
         case .inputTranscription(let text):
             print("[Navi] You: \(text)")
@@ -485,11 +436,12 @@ final class AppCoordinator {
         case .turnComplete:
             print("[Navi] Turn complete")
             isNaviSpeaking = false
+            voiceProcessor.playbackDidFinish()
 
         case .interrupted:
             print("[Navi] Barge-in: flushing playback")
             isNaviSpeaking = false
-            audioPlayback.flush()
+            voiceProcessor.flush()
 
         case .setupComplete:
             print("[Navi] Setup complete — server ready")
