@@ -49,6 +49,19 @@ struct NavigatorApp: App {
             }
             .keyboardShortcut("p")
 
+            Divider()
+
+            if coordinator.screenCapture.isCapturing {
+                Button("Stop Sharing (\(coordinator.screenCapture.shareDescription))") {
+                    Task { await coordinator.stopScreenShare() }
+                }
+            } else {
+                Button("Share Screen...") {
+                    Task { await coordinator.startScreenShare() }
+                }
+                .disabled(coordinator.sessionState != .connected)
+            }
+
             SettingsLink {
                 Text("Settings...")
             }
