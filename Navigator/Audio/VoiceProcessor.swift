@@ -88,9 +88,14 @@ nonisolated private final class AudioRingBuffer: @unchecked Sendable {
     var totalCapacity: Int { capacity }
 
     /// Reset to empty (barge-in flush). Called from main thread.
+    /// AIDEV-NOTE: Sets head=tail rather than zeroing both. This makes the buffer
+    /// appear empty without corrupting an in-progress read() on the audio thread.
+    /// Zeroing both indices would race with a concurrent read() that loaded stale
+    /// head/tail values before the reset — it could then store a stale tail, leaving
+    /// the indices inconsistent.
     func reset() {
-        _head.store(0, ordering: .releasing)
-        _tail.store(0, ordering: .releasing)
+        let t = _tail.load(ordering: .acquiring)
+        _head.store(t, ordering: .releasing)
     }
 }
 
@@ -105,7 +110,15 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
     let inputAccumulator: UnsafeMutablePointer<Float32>
     var inputWritePos: Int = 0
     let inputChunkFrames: Int  // ~100ms at VPIO sample rate
-    let processingBuffer: UnsafeMutablePointer<Float32>  // double-buffer for dispatch
+
+    // AIDEV-NOTE: Pool of 3 processing buffers to fix the double-buffer race condition.
+    // The audio thread writes to buffer[nextProcessingBuffer], then advances the index.
+    // The processing queue works on a different buffer. With 3 buffers and a serial queue,
+    // there's always at least one free buffer even if processing is slow.
+    static let processingBufferCount = 3
+    let processingBuffers: [UnsafeMutablePointer<Float32>]
+    let nextProcessingBuffer = Atomic<Int>(0)
+
     let processingQueue: DispatchQueue
     var chunkContinuation: AsyncStream<Data>.Continuation?
     var inputConverter: AVAudioConverter?
@@ -129,6 +142,14 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
     let renderBuffer: UnsafeMutablePointer<Float32>
     let renderBufferFrameCapacity: Int
 
+    // AIDEV-NOTE: Pre-allocated buffers for processInputChunk (runs on processingQueue).
+    // Eliminates ~10x/sec allocations of AVAudioPCMBuffer, [Int16], [Float].
+    var inputSrcBuffer: AVAudioPCMBuffer?
+    var inputDstBuffer: AVAudioPCMBuffer?
+    let int16ConversionBuffer: UnsafeMutablePointer<Int16>
+    let floatConversionBuffer: UnsafeMutablePointer<Float>
+    let conversionBufferCapacity: Int  // max resampled frame count
+
     /// Weak back-reference for dispatching level updates to MainActor.
     weak var owner: VoiceProcessor?
 
@@ -136,11 +157,18 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
         self.ringBuffer = AudioRingBuffer(capacity: ringBufferCapacity)
         self.inputChunkFrames = inputChunkFrames
 
-        // Pre-allocate accumulation buffers (no allocation in audio callback)
+        // Pre-allocate accumulation buffer (no allocation in audio callback)
         self.inputAccumulator = .allocate(capacity: inputChunkFrames)
         self.inputAccumulator.initialize(repeating: 0, count: inputChunkFrames)
-        self.processingBuffer = .allocate(capacity: inputChunkFrames)
-        self.processingBuffer.initialize(repeating: 0, count: inputChunkFrames)
+
+        // Pre-allocate processing buffer pool
+        var buffers: [UnsafeMutablePointer<Float32>] = []
+        for _ in 0..<Self.processingBufferCount {
+            let buf: UnsafeMutablePointer<Float32> = .allocate(capacity: inputChunkFrames)
+            buf.initialize(repeating: 0, count: inputChunkFrames)
+            buffers.append(buf)
+        }
+        self.processingBuffers = buffers
 
         // Pre-allocate render buffer for AudioUnitRender
         // Sized for the max frames per callback (~512-1024 typical)
@@ -159,6 +187,15 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
             )
         )
 
+        // Pre-allocate conversion scratch buffers for processInputChunk
+        // Max resampled frames: inputChunkFrames * (16000 / sampleRate) + 1
+        // Use inputChunkFrames as upper bound (ratio < 1 for downsampling)
+        self.conversionBufferCapacity = inputChunkFrames
+        self.int16ConversionBuffer = .allocate(capacity: inputChunkFrames)
+        self.int16ConversionBuffer.initialize(repeating: 0, count: inputChunkFrames)
+        self.floatConversionBuffer = .allocate(capacity: inputChunkFrames)
+        self.floatConversionBuffer.initialize(repeating: 0, count: inputChunkFrames)
+
         self.processingQueue = DispatchQueue(label: "com.navigator.voiceprocessor.processing",
                                               qos: .userInteractive)
     }
@@ -166,11 +203,17 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
     deinit {
         inputAccumulator.deinitialize(count: inputChunkFrames)
         inputAccumulator.deallocate()
-        processingBuffer.deinitialize(count: inputChunkFrames)
-        processingBuffer.deallocate()
+        for buf in processingBuffers {
+            buf.deinitialize(count: inputChunkFrames)
+            buf.deallocate()
+        }
         renderBuffer.deinitialize(count: renderBufferFrameCapacity)
         renderBuffer.deallocate()
         renderBufferList.deallocate()
+        int16ConversionBuffer.deinitialize(count: conversionBufferCapacity)
+        int16ConversionBuffer.deallocate()
+        floatConversionBuffer.deinitialize(count: conversionBufferCapacity)
+        floatConversionBuffer.deallocate()
     }
 }
 
@@ -347,6 +390,11 @@ final class VoiceProcessor {
         }
         io.inputConverter = inputConverter
 
+        // Pre-allocate reusable buffers for processInputChunk (runs on processingQueue)
+        let dstFrameCount = AVAudioFrameCount(Double(chunkFrames) * 16000.0 / sampleRate) + 1
+        io.inputSrcBuffer = AVAudioPCMBuffer(pcmFormat: vpioFmt, frameCapacity: AVAudioFrameCount(chunkFrames))
+        io.inputDstBuffer = AVAudioPCMBuffer(pcmFormat: captureTargetFormat, frameCapacity: dstFrameCount)
+
         // Create output converter: 24kHz Int16 → hardware Hz Float32
         guard let outputConv = AVAudioConverter(from: geminiFormat, to: vpioFmt) else {
             AudioComponentInstanceDispose(unit)
@@ -381,6 +429,13 @@ final class VoiceProcessor {
             AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.propertySetFailed("StreamFormat bus 0 input", status)
         }
+
+        // AIDEV-NOTE: Set max frames per slice to reduce callback size surprises and
+        // help VPIO's internal DSP initialize cleanly (may reduce state fault errors).
+        var maxFrames: UInt32 = 4096
+        AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
+                             kAudioUnitScope_Global, 0,
+                             &maxFrames, UInt32(MemoryLayout<UInt32>.size))
 
         // Store AudioUnit reference for input callback's AudioUnitRender call
         io.audioUnit = unit
@@ -614,59 +669,59 @@ nonisolated private func inputCallback(
                                   UInt32(frameCount), io.renderBufferList)
     guard status == noErr else { return status }
 
-    // Copy Float32 samples into accumulation buffer
-    let spaceLeft = io.inputChunkFrames - io.inputWritePos
-    let toCopy = min(frameCount, spaceLeft)
-    memcpy(io.inputAccumulator.advanced(by: io.inputWritePos),
-           io.renderBuffer,
-           toCopy * MemoryLayout<Float32>.size)
-    io.inputWritePos += toCopy
+    // AIDEV-NOTE: Loop to handle arbitrarily large inNumberFrames. Typical callbacks
+    // deliver 512-1024 frames, but with MaximumFramesPerSlice=4096 or device changes,
+    // a single callback could contain multiple chunks worth of frames.
+    var offset = 0
+    var remaining = frameCount
+    while remaining > 0 {
+        let spaceLeft = io.inputChunkFrames - io.inputWritePos
+        let toCopy = min(remaining, spaceLeft)
+        memcpy(io.inputAccumulator.advanced(by: io.inputWritePos),
+               io.renderBuffer.advanced(by: offset),
+               toCopy * MemoryLayout<Float32>.size)
+        io.inputWritePos += toCopy
+        offset += toCopy
+        remaining -= toCopy
 
-    // When chunk is full, dispatch for processing
-    if io.inputWritePos >= io.inputChunkFrames {
-        // Double-buffer swap: copy accumulator to processing buffer
-        memcpy(io.processingBuffer, io.inputAccumulator, io.inputChunkFrames * MemoryLayout<Float32>.size)
-        io.inputWritePos = 0
+        // When chunk is full, dispatch for processing via buffer pool
+        if io.inputWritePos >= io.inputChunkFrames {
+            let bufIdx = io.nextProcessingBuffer.load(ordering: .relaxed)
+            let procBuf = io.processingBuffers[bufIdx]
+            io.nextProcessingBuffer.store((bufIdx + 1) % VoiceProcessorIO.processingBufferCount, ordering: .relaxed)
 
-        // Copy any remaining frames from this callback into the next chunk
-        if toCopy < frameCount {
-            let remaining = frameCount - toCopy
-            memcpy(io.inputAccumulator,
-                   io.renderBuffer.advanced(by: toCopy),
-                   remaining * MemoryLayout<Float32>.size)
-            io.inputWritePos = remaining
-        }
+            memcpy(procBuf, io.inputAccumulator, io.inputChunkFrames * MemoryLayout<Float32>.size)
+            io.inputWritePos = 0
 
-        let chunkFrames = io.inputChunkFrames
-        nonisolated(unsafe) let processingBuffer = io.processingBuffer
+            let chunkFrames = io.inputChunkFrames
+            nonisolated(unsafe) let processingBuffer = procBuf
 
-        io.processingQueue.async { [weak io] in
-            guard let io else { return }
-            processInputChunk(io: io, buffer: processingBuffer, frameCount: chunkFrames)
+            io.processingQueue.async { [weak io] in
+                guard let io else { return }
+                processInputChunk(io: io, buffer: processingBuffer, frameCount: chunkFrames)
+            }
         }
     }
 
     return noErr
 }
 
-/// Process accumulated mic data: resample 44100Hz Float32 → 16kHz Float32, convert to Int16, yield to stream.
+/// Process accumulated mic data: resample 48kHz Float32 → 16kHz Float32, convert to Int16, yield to stream.
 /// Runs on the processing queue (NOT the audio thread).
+/// AIDEV-NOTE: Uses pre-allocated buffers from VoiceProcessorIO to avoid per-call allocations.
 nonisolated private func processInputChunk(io: VoiceProcessorIO, buffer: UnsafeMutablePointer<Float32>, frameCount: Int) {
-    guard let converter = io.inputConverter else { return }
+    guard let converter = io.inputConverter,
+          let srcBuffer = io.inputSrcBuffer,
+          let dstBuffer = io.inputDstBuffer else { return }
 
-    // Wrap raw Float32 in an AVAudioPCMBuffer at VPIO's sample rate
-    let srcFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: io.sampleRate, channels: 1, interleaved: false)!
-    guard let srcBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: AVAudioFrameCount(frameCount)) else { return }
+    // Reuse pre-allocated source buffer — copy raw Float32 from processing buffer
     srcBuffer.frameLength = AVAudioFrameCount(frameCount)
     if let dst = srcBuffer.floatChannelData?[0] {
         memcpy(dst, buffer, frameCount * MemoryLayout<Float32>.size)
     }
 
     // Convert VPIO sample rate → 16kHz Float32 for Gemini
-    let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
-    let outputFrameCount = AVAudioFrameCount(Double(frameCount) * 16000.0 / io.sampleRate) + 1
-    guard let dstBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outputFrameCount) else { return }
-
+    dstBuffer.frameLength = 0
     var error: NSError?
     var consumed = false
     converter.convert(to: dstBuffer, error: &error) { _, outStatus in
@@ -682,19 +737,16 @@ nonisolated private func processInputChunk(io: VoiceProcessorIO, buffer: UnsafeM
     guard error == nil, dstBuffer.frameLength > 0 else { return }
 
     let resampled = Int(dstBuffer.frameLength)
+    guard resampled <= io.conversionBufferCapacity else { return }
     guard let floatData = dstBuffer.floatChannelData?[0] else { return }
 
-    // Convert Float32 → Int16 via vDSP for Gemini's wire format
-    var int16Data = [Int16](repeating: 0, count: resampled)
+    // Convert Float32 → Int16 via vDSP using pre-allocated scratch buffers
     var scale: Float = 32767.0
-    var scaledFloats = [Float](repeating: 0, count: resampled)
-    vDSP_vsmul(floatData, 1, &scale, &scaledFloats, 1, vDSP_Length(resampled))
-    vDSP_vfix16(scaledFloats, 1, &int16Data, 1, vDSP_Length(resampled))
+    vDSP_vsmul(floatData, 1, &scale, io.floatConversionBuffer, 1, vDSP_Length(resampled))
+    vDSP_vfix16(io.floatConversionBuffer, 1, io.int16ConversionBuffer, 1, vDSP_Length(resampled))
 
     // Convert to Data
-    let data = int16Data.withUnsafeBufferPointer { buf in
-        Data(bytes: buf.baseAddress!, count: resampled * MemoryLayout<Int16>.size)
-    }
+    let data = Data(bytes: io.int16ConversionBuffer, count: resampled * MemoryLayout<Int16>.size)
 
     // Compute RMS from Float32 data for waveform visualization
     let rms = vDSP.rootMeanSquare(UnsafeBufferPointer(start: floatData, count: resampled))
@@ -722,9 +774,9 @@ nonisolated private func outputRenderCallback(
 ) -> OSStatus {
     guard let ioData else { return noErr }
     let io = Unmanaged<VoiceProcessorIO>.fromOpaque(inRefCon).takeUnretainedValue()
-    // Track underruns: if buffer has fewer frames than requested, it's a partial underrun
+    // Track underruns: count any callback where buffer can't fully satisfy the request
     let available = io.ringBuffer.availableFrames
-    if available > 0 && available < Int(inNumberFrames) {
+    if available < Int(inNumberFrames) {
         io.underrunCount.wrappingAdd(1, ordering: .relaxed)
     }
     io.ringBuffer.read(into: ioData, frameCount: Int(inNumberFrames))
