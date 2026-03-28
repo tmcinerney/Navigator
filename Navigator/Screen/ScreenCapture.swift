@@ -4,7 +4,7 @@ import CoreGraphics
 import AppKit
 
 /// Manages screen capture via ScreenCaptureKit.
-/// Captures frames at 1 FPS from a selected window or display,
+/// Captures frames at 1 FPS from a user-selected window or display,
 /// buffers the latest frame locally, and provides it on demand as JPEG data.
 @MainActor
 @Observable
@@ -15,7 +15,7 @@ final class ScreenCapture: NSObject {
     /// Whether screen capture is currently active.
     private(set) var isCapturing = false
 
-    /// Description of what's being shared (e.g., "Terminal" or "Built-in Display").
+    /// Description of what's being shared (e.g., "Terminal" or "Display 1").
     private(set) var shareDescription: String = ""
 
     /// The latest captured frame as JPEG data, ready to send.
@@ -43,67 +43,51 @@ final class ScreenCapture: NSObject {
     private var stream: SCStream?
     private var streamOutput: StreamOutputHandler?
     private var contentFilter: SCContentFilter?
+    private var pickerObserver: PickerObserver?
 
     // MARK: - Public API
 
-    /// Show the native macOS screen/window picker and start capturing.
+    /// Show the native macOS screen/window picker and start capturing the selection.
+    /// AIDEV-NOTE: Uses SCContentSharingPicker — the same system picker as Zoom/FaceTime.
+    /// A separate PickerObserver class bridges the delegate callbacks into async/await
+    /// via CheckedContinuation, avoiding @MainActor isolation conflicts.
     func startWithPicker() async throws {
-        // Fetch available content
-        let content = try await SCShareableContent.excludingDesktopWindows(
-            false,
-            onScreenWindowsOnly: true
-        )
-
-        // AIDEV-NOTE: SCContentSharingPicker uses a delegate pattern. For MVP we use
-        // programmatic selection: share the frontmost non-Navigator window. The native
-        // picker can be wired up later via SCContentSharingPickerObserver.
         let picker = SCContentSharingPicker.shared
         picker.isActive = true
 
-        // Programmatic fallback: share the frontmost non-Navigator window
-        if let window = content.windows.first(where: {
-            $0.owningApplication?.bundleIdentifier != Bundle.main.bundleIdentifier
-                && $0.isOnScreen
-                && $0.frame.width > 100
-                && $0.frame.height > 100
-        }) {
-            try await startCapturing(window: window)
-        } else if let display = content.displays.first {
-            // Fallback to primary display
-            try await startCapturing(display: display, excludingApps: content.applications)
-        } else {
-            throw ScreenCaptureError.noContentAvailable
-        }
-    }
+        // Configure picker: allow single window or display, exclude our own app
+        var config = SCContentSharingPickerConfiguration()
+        config.excludedBundleIDs = [Bundle.main.bundleIdentifier].compactMap { $0 }
+        picker.defaultConfiguration = config
 
-    /// Start capturing a specific window.
-    func startCapturing(window: SCWindow) async throws {
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        shareDescription = window.title ?? window.owningApplication?.applicationName ?? "Window"
-        // AIDEV-NOTE: Calculate aspect ratio from SCWindow.frame since
-        // SCShareableContent.info(for:) may not be available in all SDK versions.
-        let aspectRatio = window.frame.height / window.frame.width
+        // Create observer to bridge delegate → continuation
+        let observer = PickerObserver()
+        self.pickerObserver = observer
+
+        let filter: SCContentFilter
+        do {
+            filter = try await withCheckedThrowingContinuation { continuation in
+                observer.continuation = continuation
+                picker.add(observer)
+                picker.present()
+            }
+        } catch {
+            cleanupPicker()
+            throw error
+        }
+
+        // Try to identify what was selected by matching against available content
+        shareDescription = await resolveDescription(for: filter)
+
+        // Calculate aspect ratio from filter content dimensions
+        let aspectRatio = await resolveAspectRatio(for: filter)
+
         try await configureAndStartStream(filter: filter, width: captureWidth, aspectRatio: aspectRatio)
     }
 
-    /// Start capturing a display, excluding Navigator's own window.
-    func startCapturing(display: SCDisplay, excludingApps: [SCRunningApplication]) async throws {
-        let excludedApps = excludingApps.filter {
-            $0.bundleIdentifier == Bundle.main.bundleIdentifier
-        }
-        let filter = SCContentFilter(
-            display: display,
-            excludingApplications: excludedApps,
-            exceptingWindows: []
-        )
-        shareDescription = "Display \(display.displayID)"
-        // Calculate aspect ratio from display dimensions
-        let aspectRatio = CGFloat(display.height) / CGFloat(display.width)
-        try await configureAndStartStream(filter: filter, width: captureWidth, aspectRatio: aspectRatio)
-    }
-
-    /// Stop capturing.
+    /// Stop capturing and clean up.
     func stopCapturing() async {
+        cleanupPicker()
         do {
             try await stream?.stopCapture()
         } catch {
@@ -123,6 +107,52 @@ final class ScreenCapture: NSObject {
     }
 
     // MARK: - Private
+
+    private func cleanupPicker() {
+        if let observer = pickerObserver {
+            SCContentSharingPicker.shared.remove(observer)
+            pickerObserver = nil
+        }
+        SCContentSharingPicker.shared.isActive = false
+    }
+
+    /// Try to determine a human-readable description of what's being captured
+    /// by matching the filter's content rect against known windows/displays.
+    private func resolveDescription(for filter: SCContentFilter) async -> String {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(
+            false, onScreenWindowsOnly: true
+        ) else {
+            return "Screen Share"
+        }
+
+        // Check if a window's frame matches the filter's content rect
+        let filterRect = filter.contentRect
+        for window in content.windows where window.isOnScreen {
+            if window.frame.equalTo(filterRect) {
+                return window.title ?? window.owningApplication?.applicationName ?? "Window"
+            }
+        }
+
+        // Check displays
+        for display in content.displays {
+            let displayRect = CGRect(x: 0, y: 0, width: display.width, height: display.height)
+            if displayRect.size.equalTo(filterRect.size) {
+                return "Display \(display.displayID)"
+            }
+        }
+
+        return "Screen Share"
+    }
+
+    /// Extract aspect ratio from the filter's content dimensions.
+    private func resolveAspectRatio(for filter: SCContentFilter) async -> CGFloat {
+        let rect = filter.contentRect
+        if rect.width > 0 && rect.height > 0 {
+            return rect.height / rect.width
+        }
+        // Fallback: 16:9
+        return 9.0 / 16.0
+    }
 
     private func configureAndStartStream(filter: SCContentFilter, width: Int, aspectRatio: CGFloat) async throws {
         let config = SCStreamConfiguration()
@@ -158,6 +188,39 @@ final class ScreenCapture: NSObject {
         self.isCapturing = true
 
         print("[ScreenCapture] Started capturing: \(shareDescription) at \(width)x\(height)")
+    }
+}
+
+// MARK: - Picker Observer
+
+/// Bridges SCContentSharingPickerObserver delegate callbacks into a CheckedContinuation.
+/// AIDEV-NOTE: Uses nonisolated(unsafe) for the continuation because the access pattern is
+/// safe: set once on main thread before picker.present(), consumed exactly once by whichever
+/// delegate callback fires first. Methods are nonisolated because the picker may call them
+/// from a background thread (MainActor.assumeIsolated would crash in that case).
+private class PickerObserver: NSObject, SCContentSharingPickerObserver {
+    nonisolated(unsafe) var continuation: CheckedContinuation<SCContentFilter, Error>?
+
+    nonisolated func contentSharingPicker(
+        _ picker: SCContentSharingPicker,
+        didUpdateWith filter: SCContentFilter,
+        for stream: SCStream?
+    ) {
+        continuation?.resume(returning: filter)
+        continuation = nil
+    }
+
+    nonisolated func contentSharingPicker(
+        _ picker: SCContentSharingPicker,
+        didCancelFor stream: SCStream?
+    ) {
+        continuation?.resume(throwing: ScreenCaptureError.cancelled)
+        continuation = nil
+    }
+
+    nonisolated func contentSharingPickerStartDidFailWithError(_ error: any Error) {
+        continuation?.resume(throwing: error)
+        continuation = nil
     }
 }
 
@@ -199,11 +262,14 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
 
 enum ScreenCaptureError: LocalizedError {
     case noContentAvailable
+    case cancelled
 
     var errorDescription: String? {
         switch self {
         case .noContentAvailable:
             return "No windows or displays available to capture"
+        case .cancelled:
+            return "Screen sharing was cancelled"
         }
     }
 }

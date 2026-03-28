@@ -24,9 +24,23 @@ final class AppCoordinator {
 
     private(set) var sessionState: SessionState = .disconnected
     private(set) var transcript: [TranscriptEntry] = []
-    private(set) var audioLevel: Float = 0.0
     var panelState: PanelState = .pill
     var isTranscriptVisible: Bool = false
+
+    /// The active audio level for waveform visualization.
+    /// Shows Navi's output level when speaking, user's mic level otherwise.
+    /// AIDEV-NOTE: Mic levels are boosted 1.8x to visually match playback levels.
+    /// Raw mic RMS ~0.30 vs playback ~0.65 — without boost the waveform visibly
+    /// drops when switching from Navi's output to user's mic input.
+    var activeAudioLevel: CGFloat {
+        if isNaviSpeaking {
+            return CGFloat(audioPlayback.currentLevel)
+        } else if sessionState == .connected {
+            return min(CGFloat(audioCapture.currentLevel) * 1.8, 1.0)
+        } else {
+            return 0
+        }
+    }
 
     // AIDEV-NOTE: isMuted controls whether mic audio is sent to Gemini. The audio
     // engine keeps running so the AsyncStream stays alive and the send loop doesn't
@@ -34,10 +48,8 @@ final class AppCoordinator {
     // send loop never recovered on unmute.
     private(set) var isMuted = false
 
-    // AIDEV-NOTE: Suppresses mic audio sending while Navi is speaking to prevent
-    // echo-triggered barge-in. Without AEC (which requires a single AVAudioEngine
-    // for both capture and playback), the mic picks up Navi's speaker output and
-    // Gemini interprets it as user speech, cutting off responses mid-sentence.
+    // AIDEV-NOTE: Tracks whether Navi is actively generating audio output.
+    // Used for UI state (waveform animation, etc.).
     private var isNaviSpeaking = false
 
     // MARK: - Components
@@ -81,19 +93,26 @@ final class AppCoordinator {
         return override
     }
 
-    // AIDEV-NOTE: Screen awareness claim is injected dynamically in startSession()
-    // based on whether screen sharing is active. Do NOT add static screen claims here.
+    // AIDEV-NOTE: System instruction is neutral about screen sharing. The model
+    // learns about screen sharing dynamically via text messages when frames are sent.
     let defaultSystemInstruction = """
     A pair programming companion. You can hear the user via audio. \
+    The user may share their screen — when you receive an image, describe what you see \
+    and reference specific code, line numbers, and UI elements. \
     Keep responses concise and spoken — you're having a conversation, not writing \
     documentation. Be direct when you spot issues. Assume the user is a senior \
-    engineer. Be friendly and helpful like a good colleague sitting next to them.
+    engineer. Be friendly and helpful like a good colleague sitting next to them. \
+    When the session starts, greet the user briefly and ask what they're working on.
     """
 
     // MARK: - Session Lifecycle
 
     /// Start a voice session with Gemini.
-    func startSession() async {
+    /// - Parameter resetRetryCount: Pass `false` when called from auto-retry to preserve the count.
+    func startSession(resetRetryCount: Bool = true) async {
+        if resetRetryCount {
+            autoRetryCount = 0
+        }
         // Guard against starting while already connected or mid-connect
         if case .connected = sessionState {
             print("[Navi] Ignoring startSession — already connected")
@@ -106,6 +125,8 @@ final class AppCoordinator {
 
         guard let apiKey = authProvider.apiKey, !apiKey.isEmpty else {
             print("[Navi] ERROR: No API key configured")
+            appendTranscript(speaker: "Error", text: "No API key configured. Open Settings to add one.", type: .error)
+            showTranscriptPanel()
             sessionState = .error("No API key configured")
             return
         }
@@ -147,13 +168,7 @@ final class AppCoordinator {
         let timeString = formatter.string(from: now) // e.g. "6:10 PM"
         let timezone = TimeZone.current.identifier    // e.g. "America/Los_Angeles"
         let timeContext = "The current time is \(timeString) (\(timezone)). "
-        let screenContext: String
-        if screenCapture.isCapturing {
-            screenContext = "You can see the user's screen (shared via \(screenCapture.shareDescription)). When they ask you to look at their screen, reference specific code, line numbers, and UI elements you can see. "
-        } else {
-            screenContext = "You cannot see the user's screen. "
-        }
-        let systemInstruction = "You are \(assistantName). \(languageHint)\(timeContext)\(screenContext)\(baseInstruction)"
+        let systemInstruction = "You are \(assistantName). \(languageHint)\(timeContext)\(baseInstruction)"
 
         do {
             print("[Navi] Connecting to Gemini Live API (voice: \(voiceName), lang: \(language))...")
@@ -170,7 +185,15 @@ final class AppCoordinator {
             let engine = AVAudioEngine()
             self.sharedAudioEngine = engine
 
-            // Configure playback first (attaches player node)
+            // AIDEV-NOTE: Voice processing (AEC) via setVoiceProcessingEnabled is disabled.
+            // On macOS, VP creates an internal aggregate device combining mic + speaker.
+            // If I/O channel counts or sample rates don't match (common with built-in audio),
+            // engine.start() fails with -10875, AND the failed VP attempt poisons the
+            // CoreAudio system state — subsequent engines inherit corrupted routing.
+            // Manual echo suppression (drop mic chunks during playback + cooldown) is used instead.
+            // Future: implement VPIO AudioUnit directly for proper AEC (Phase 4/5).
+
+            // Configure playback (attaches player node)
             print("[Navi] Configuring audio playback...")
             audioPlayback.start(engine: engine)
 
@@ -182,11 +205,10 @@ final class AppCoordinator {
             print("[Navi] Starting shared audio engine...")
             try engine.start()
             audioPlayback.play()
-            print("[Navi] Audio engine running (capture + playback)")
+            print("[Navi] Audio engine running (echo suppression: drop chunks during playback + 2s cooldown)")
 
             sessionState = .connected
             sessionConnectedAt = Date()
-            autoRetryCount = 0
             print("[Navi] Session fully connected")
 
             // Start sending mic audio to Gemini
@@ -197,6 +219,8 @@ final class AppCoordinator {
 
         } catch {
             print("[Navi] ERROR: Session start failed: \(error)")
+            appendTranscript(speaker: "Error", text: "Connection failed: \(error.localizedDescription)", type: .error)
+            showTranscriptPanel()
             sessionState = .error(error.localizedDescription)
         }
     }
@@ -295,11 +319,40 @@ final class AppCoordinator {
         }
 
         do {
+            // AIDEV-NOTE: Send the frame first, then a text prompt so the model
+            // knows the image is a screen capture and should describe what it sees.
             try await manager.sendVideo(frame)
+            try await manager.sendText("Here is a screenshot of my screen (\(screenCapture.shareDescription)). Describe what you see.")
             let sizeKB = frame.count / 1024
-            print("[Navi] Sent screen frame: \(sizeKB)KB JPEG")
+            print("[Navi] Sent screen frame: \(sizeKB)KB JPEG + text context")
         } catch {
             print("[Navi] Error sending screen frame: \(error)")
+        }
+    }
+
+    // MARK: - Retry
+
+    // AIDEV-NOTE: Retry must run in a SEPARATE Task, not inline in the event processing
+    // Task. stopSession() cancels eventProcessTask, which would kill any inline sleep/retry.
+    // A detached retry Task survives the cancellation and can cleanly reconnect.
+    private func scheduleRetry(reason: String) {
+        autoRetryCount += 1
+        let attempt = autoRetryCount
+        let maxRetries = maxAutoRetries
+        print("[Navi] Retry scheduled (\(reason), attempt \(attempt)/\(maxRetries))")
+        appendTranscript(speaker: "System", text: "Reconnecting… (attempt \(attempt)/\(maxRetries))", type: .system)
+        sessionState = .connecting  // Show "Connecting..." in UI during retry
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.stopSession()
+            self.sessionState = .connecting  // Show "Connecting..." during delay
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            // AIDEV-NOTE: Must reset to .disconnected before calling startSession() because
+            // it guards against .connecting state to prevent duplicate calls.
+            self.sessionState = .disconnected
+            await self.startSession(resetRetryCount: false)
         }
     }
 
@@ -314,11 +367,20 @@ final class AppCoordinator {
     }
 
     /// Append transcription text, consolidating consecutive fragments from the same speaker.
-    private func appendTranscript(speaker: String, text: String) {
-        if let last = transcript.last, last.speaker == speaker {
+    private func appendTranscript(speaker: String, text: String, type: TranscriptEntry.EntryType = .message) {
+        // Only consolidate regular messages from the same speaker
+        if type == .message, let last = transcript.last, last.speaker == speaker, last.type == .message {
             transcript[transcript.count - 1].text += text
         } else {
-            transcript.append(TranscriptEntry(speaker: speaker, text: text))
+            transcript.append(TranscriptEntry(speaker: speaker, text: text, type: type))
+        }
+    }
+
+    /// Expand the panel and show the transcript so the user can see errors/status.
+    private func showTranscriptPanel() {
+        isTranscriptVisible = true
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            panelState = .expandedWithTranscript
         }
     }
 
@@ -330,17 +392,34 @@ final class AppCoordinator {
             for await chunk in audioCapture.audioChunks {
                 guard !Task.isCancelled else { break }
 
-                // Skip sending while muted or while Navi is speaking (echo prevention)
-                if isMuted || isNaviSpeaking {
+                // Mute: skip entirely (user-intentional)
+                if isMuted {
                     suppressCount += 1
                     if suppressCount == 1 || suppressCount % 100 == 0 {
-                        let reason = isMuted ? "muted" : "Navi speaking"
-                        print("[Navi] Suppressed chunk #\(suppressCount) (\(reason))")
+                        print("[Navi] Suppressed chunk #\(suppressCount) (muted)")
                     }
                     continue
                 }
+
+                // AIDEV-NOTE: Manual echo suppression — drop mic chunks while Navi
+                // is playing audio + 2s cooldown after the last buffer was scheduled.
+                // Key insight: turnComplete/generationComplete fires BEFORE all queued
+                // audio buffers finish playing through the speaker. So we key off the
+                // actual last buffer schedule time, not the turn-complete signal.
+                // We DROP chunks (not send silence) because silence→real audio transitions
+                // trigger the server's VAD and cause phantom transcriptions.
+                if let lastScheduled = audioPlayback.lastBufferScheduledAt,
+                   Date().timeIntervalSince(lastScheduled) < 2.0 {
+                    suppressCount += 1
+                    if suppressCount == 1 || suppressCount % 100 == 0 {
+                        let elapsed = String(format: "%.1f", Date().timeIntervalSince(lastScheduled))
+                        print("[Navi] Suppressed chunk #\(suppressCount) (playback \(elapsed)s ago)")
+                    }
+                    continue
+                }
+
                 if suppressCount > 0 {
-                    print("[Navi] Mic resumed after suppressing \(suppressCount) chunks")
+                    print("[Navi] Mic resumed after \(suppressCount) silent chunks")
                     suppressCount = 0
                 }
 
@@ -363,6 +442,18 @@ final class AppCoordinator {
                 await handleEvent(event)
             }
             print("[Navi] Event processing loop ended")
+
+            // AIDEV-NOTE: Safety net for early disconnects where the .error event
+            // is lost due to a race between the WebSocket receive loop and
+            // SessionManager's message processing Task. If the event stream ends
+            // while we're still in .connected state shortly after connecting, retry.
+            guard !Task.isCancelled else { return }
+            if case .connected = sessionState,
+               let connectedAt = sessionConnectedAt,
+               Date().timeIntervalSince(connectedAt) < 10,
+               autoRetryCount < maxAutoRetries {
+                scheduleRetry(reason: "event stream ended unexpectedly")
+            }
         }
     }
 
@@ -402,6 +493,9 @@ final class AppCoordinator {
 
         case .setupComplete:
             print("[Navi] Setup complete — server ready")
+            // AIDEV-NOTE: Gemini 3.1 does NOT support proactive audio or clientContent
+            // turns. Sending clientContent causes immediate WebSocket disconnect.
+            // The model will respond once server-side VAD detects user speech.
 
         case .goAway(let timeLeft):
             // AIDEV-TODO: Phase 4 will handle session rotation here.
@@ -413,15 +507,13 @@ final class AppCoordinator {
                 Date().timeIntervalSince($0) < 5
             } ?? false
             if isImmediateDisconnect, autoRetryCount < maxAutoRetries {
-                autoRetryCount += 1
-                print("[Navi] Transient disconnect (attempt \(autoRetryCount)/\(maxAutoRetries)), retrying in 1s...")
-                await stopSession()
-                try? await Task.sleep(for: .seconds(1))
-                await startSession()
+                scheduleRetry(reason: "transient disconnect")
                 return
             }
 
             print("[Navi] Event error: \(error.localizedDescription)")
+            appendTranscript(speaker: "Error", text: error.localizedDescription, type: .error)
+            showTranscriptPanel()
             sessionState = .error(error.localizedDescription)
             // Clean up so the user can start a fresh session
             await stopSession()

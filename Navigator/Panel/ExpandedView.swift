@@ -65,6 +65,7 @@ struct ExpandedView: View {
             // Waveform — always present
             WaveformView(
                 isActive: coordinator.sessionState == .connected,
+                level: coordinator.activeAudioLevel,
                 barCount: 24
             )
             .frame(height: coordinator.panelState == .expandedWithTranscript ? 28 : 36)
@@ -107,7 +108,7 @@ struct ExpandedView: View {
 
                 // Screen share
                 ControlButton(
-                    systemName: coordinator.screenCapture.isCapturing ? "display.badge.checkmark" : "display",
+                    systemName: "display",
                     isActive: coordinator.screenCapture.isCapturing,
                     activeColor: .green,
                     tooltip: coordinator.screenCapture.isCapturing

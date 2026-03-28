@@ -48,3 +48,30 @@ public struct BlobData: Codable, Sendable {
 
     // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
+
+// MARK: - Client Content Message (text turns sent to server)
+
+/// Sends a text message to the model during a live session.
+/// Used for greeting prompts, screen sharing context, etc.
+public struct ClientContentMessage: Codable, Sendable {
+    public let clientContent: ClientContent
+
+    public init(text: String, role: String = "user") {
+        self.clientContent = ClientContent(
+            turns: [Turn(role: role, parts: [ContentPart(text: text)])],
+            turnComplete: true
+        )
+    }
+
+    // AIDEV-NOTE: No CodingKeys — Gemini API uses camelCase
+}
+
+public struct ClientContent: Codable, Sendable {
+    public let turns: [Turn]
+    public let turnComplete: Bool
+}
+
+public struct Turn: Codable, Sendable {
+    public let role: String
+    public let parts: [ContentPart]
+}

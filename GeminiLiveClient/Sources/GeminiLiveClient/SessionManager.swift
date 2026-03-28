@@ -9,8 +9,11 @@ public actor SessionManager {
     private var sessionStartTime: Date?
     private var isVideoActive: Bool = false
 
-    private let eventStream: AsyncStream<GeminiEvent>
-    private let eventContinuation: AsyncStream<GeminiEvent>.Continuation
+    // AIDEV-NOTE: eventStream and eventContinuation are recreated in each start() call,
+    // same pattern as WebSocketTransport. After disconnect, eventContinuation.finish()
+    // permanently kills the stream — reusing it on retry would silently drop all events.
+    private var eventStream: AsyncStream<GeminiEvent>
+    private var eventContinuation: AsyncStream<GeminiEvent>.Continuation
 
     /// Stream of parsed events from the Gemini Live session.
     public var events: AsyncStream<GeminiEvent> { eventStream }
@@ -41,6 +44,11 @@ public actor SessionManager {
         voiceName: String = "Puck",
         systemInstruction: String
     ) async throws {
+        // Create fresh event stream for this session
+        var cont: AsyncStream<GeminiEvent>.Continuation!
+        self.eventStream = AsyncStream { cont = $0 }
+        self.eventContinuation = cont
+
         try await transport.connect(apiKey: apiKey, model: model)
 
         // Send setup message
@@ -58,9 +66,9 @@ public actor SessionManager {
                 systemInstruction: ContentMessage(
                     parts: [ContentPart(text: systemInstruction)]
                 ),
-                realtimeInputConfig: RealtimeInputConfig(
-                    turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY"
-                ),
+                // AIDEV-NOTE: No realtimeInputConfig override. Gemini 3.1 defaults to
+                // turnCoverage=TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO which works best.
+                // Previously overriding to TURN_INCLUDES_ONLY_ACTIVITY caused issues.
                 inputAudioTranscription: TranscriptionConfig(),
                 outputAudioTranscription: TranscriptionConfig()
             )
@@ -79,6 +87,13 @@ public actor SessionManager {
     public func sendAudio(_ data: Data) async throws {
         let input = RealtimeAudioInput(audioData: data, sampleRate: 16000)
         try await transport.send(input)
+    }
+
+    /// Send a text message to the model during the session.
+    /// Used for greeting prompts, screen context, etc.
+    public func sendText(_ text: String) async throws {
+        let message = ClientContentMessage(text: text)
+        try await transport.send(message)
     }
 
     /// Send a screen capture frame (JPEG).
@@ -102,6 +117,9 @@ public actor SessionManager {
     // MARK: - Private
 
     private func startMessageProcessing() {
+        // AIDEV-NOTE: Capture continuation as local let so the Task closure doesn't
+        // need actor isolation to access it (it became var to support reconnection).
+        let eventCont = self.eventContinuation
         Task { [weak self] in
             guard let self else { return }
             let messages = await self.transport.messages
@@ -111,18 +129,18 @@ public actor SessionManager {
                     let events = self.eventHandler.parse(jsonString)
                     print("[SessionManager] Parsed \(events.count) event(s) from message")
                     for event in events {
-                        self.eventContinuation.yield(event)
+                        eventCont.yield(event)
                     }
                 case .failure(let error):
                     print("[SessionManager] Message processing error: \(error.localizedDescription)")
-                    self.eventContinuation.yield(
+                    eventCont.yield(
                         .error(.connectionFailed(error.localizedDescription))
                     )
                 }
             }
             // AIDEV-NOTE: Finish the event stream when message processing ends so
             // AppCoordinator's for-await loop exits cleanly.
-            self.eventContinuation.finish()
+            eventCont.finish()
         }
     }
 }

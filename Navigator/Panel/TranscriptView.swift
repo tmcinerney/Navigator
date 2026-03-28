@@ -5,6 +5,22 @@ struct TranscriptView: View {
     let transcript: [TranscriptEntry]
     var assistantName: String = "Navi"
 
+    private func speakerColor(for entry: TranscriptEntry) -> Color {
+        switch entry.type {
+        case .error: return .red.opacity(0.7)
+        case .system: return .secondary.opacity(0.6)
+        case .message: return entry.speaker == assistantName ? .blue.opacity(0.6) : .secondary
+        }
+    }
+
+    private func textColor(for entry: TranscriptEntry) -> Color {
+        switch entry.type {
+        case .error: return .red.opacity(0.85)
+        case .system: return .secondary.opacity(0.7)
+        case .message: return entry.speaker == assistantName ? .blue.opacity(0.85) : .primary.opacity(0.8)
+        }
+    }
+
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "h:mm a"
@@ -27,7 +43,7 @@ struct TranscriptView: View {
                             HStack(spacing: 6) {
                                 Text(entry.speaker)
                                     .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(entry.speaker == assistantName ? .blue.opacity(0.6) : .secondary)
+                                    .foregroundStyle(speakerColor(for: entry))
 
                                 Text(Self.timeFormatter.string(from: entry.time))
                                     .font(.system(size: 9))
@@ -36,7 +52,7 @@ struct TranscriptView: View {
 
                             Text(entry.text)
                                 .font(.system(size: 12))
-                                .foregroundStyle(entry.speaker == assistantName ? .blue.opacity(0.85) : .primary.opacity(0.8))
+                                .foregroundStyle(textColor(for: entry))
                                 .lineSpacing(2)
                                 .textSelection(.enabled)
                         }

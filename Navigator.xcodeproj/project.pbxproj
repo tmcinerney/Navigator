@@ -33,9 +33,22 @@
 		6D5C60962F7704F900654011 /* NavigatorUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NavigatorUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		6D5C60E72F77680A00654011 /* Exceptions for "Navigator" folder in "Navigator" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 6D5C607E2F7704F800654011 /* Navigator */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		6D5C60812F7704F800654011 /* Navigator */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				6D5C60E72F77680A00654011 /* Exceptions for "Navigator" folder in "Navigator" target */,
+			);
 			path = Navigator;
 			sourceTree = "<group>";
 		};
@@ -420,6 +433,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Navigator/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Navigator needs microphone access for voice conversations with ​Navi.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -454,6 +468,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Navigator/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Navigator needs microphone access for voice conversations with ​Navi.";
 				LD_RUNPATH_SEARCH_PATHS = (

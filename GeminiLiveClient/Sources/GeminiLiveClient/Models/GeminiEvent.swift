@@ -12,11 +12,20 @@ public enum GeminiEvent: Sendable {
     case error(GeminiLiveError)
 }
 
-public enum GeminiLiveError: Error, Sendable {
+public enum GeminiLiveError: LocalizedError, Sendable {
     case connectionFailed(String)
     case decodingFailed(String)
     case sessionExpired
     case unknown(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .connectionFailed(let detail): return "Connection failed: \(detail)"
+        case .decodingFailed(let detail): return "Decoding error: \(detail)"
+        case .sessionExpired: return "Session expired"
+        case .unknown(let detail): return detail
+        }
+    }
 }
 
 /// Connection state for the WebSocket transport.

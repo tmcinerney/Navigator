@@ -11,7 +11,7 @@ struct PillView: View {
             StatusDot(state: coordinator.sessionState)
 
             // Waveform
-            WaveformView(isActive: coordinator.sessionState == .connected, barCount: 20)
+            WaveformView(isActive: coordinator.sessionState == .connected, level: coordinator.activeAudioLevel, barCount: 20)
                 .frame(height: 20)
 
             // Expand
