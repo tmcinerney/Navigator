@@ -286,12 +286,12 @@ final class AppCoordinator {
         }
 
         do {
-            // AIDEV-NOTE: Send the frame first, then a text prompt so the model
-            // knows the image is a screen capture and should describe what it sees.
+            // AIDEV-NOTE: Send only the video frame via realtimeInput. Do NOT send a
+            // clientContent text turn — it crashes the WebSocket during active generation.
+            // The system instruction already tells the model to describe images it receives.
             try await manager.sendVideo(frame)
-            try await manager.sendText("Here is a screenshot of my screen (\(screenCapture.shareDescription)). Describe what you see.")
             let sizeKB = frame.count / 1024
-            print("[Navi] Sent screen frame: \(sizeKB)KB JPEG + text context")
+            print("[Navi] Sent screen frame: \(sizeKB)KB JPEG")
         } catch {
             print("[Navi] Error sending screen frame: \(error)")
         }
