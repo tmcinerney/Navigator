@@ -52,18 +52,9 @@ final class ScreenCapture: NSObject {
     var autoSendInterval: Double {
         get {
             let stored = UserDefaults.standard.double(forKey: "autoSendInterval")
-            return stored > 0 ? stored : 10.0
+            return stored > 0 ? stored : 5.0
         }
         set { UserDefaults.standard.set(newValue, forKey: "autoSendInterval") }
-    }
-
-    /// JPEG size difference threshold (%) to consider a frame "changed".
-    var changeSensitivity: Double {
-        get {
-            let stored = UserDefaults.standard.double(forKey: "changeSensitivity")
-            return stored > 0 ? stored : 15.0
-        }
-        set { UserDefaults.standard.set(newValue, forKey: "changeSensitivity") }
     }
 
     // MARK: - Auto-send Callback
@@ -281,9 +272,9 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
     private let onFrame: (Data, CGImage) -> Void
     private let onSignificantChange: ((Data, CGImage) -> Void)?
 
-    // Change detection state
-    private var lastSentFrameSize: Int = 0
+    // Change detection state — throttle only, detection uses dirtyRects
     private var lastSendTime: CFAbsoluteTime = 0
+    private var isFirstFrame = true
 
     init(onFrame: @escaping (Data, CGImage) -> Void, onSignificantChange: ((Data, CGImage) -> Void)? = nil) {
         self.onFrame = onFrame
@@ -292,6 +283,33 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
+
+        // AIDEV-NOTE: Check frame status and dirtyRects from SCStreamFrameInfo before
+        // doing any expensive image conversion. Non-complete frames are dropped.
+        // Empty dirtyRects = frame is identical to previous — skip JPEG conversion.
+        // This is ScreenCaptureKit's native change detection — zero-cost, 100% accurate.
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let info = attachments.first else { return }
+
+        // Only process complete frames
+        if let statusRaw = info[.status] as? Int,
+           let status = SCFrameStatus(rawValue: statusRaw),
+           status != .complete {
+            return
+        }
+
+        // AIDEV-NOTE: dirtyRects determines if the screen content actually changed.
+        // We ALWAYS convert and buffer the frame (for on-demand grabFrame), but only
+        // trigger auto-send when dirtyRects is non-empty. Previously we skipped the
+        // entire frame on empty dirtyRects, which caused latestFrame/latestCGImage to
+        // go stale — on-demand sends would re-send old screenshots.
+        let hasChanges: Bool
+        if let dirtyRects = info[.dirtyRects] as? [NSDictionary] {
+            hasChanges = !dirtyRects.isEmpty
+        } else {
+            hasChanges = true // No dirtyRects key = assume changed
+        }
+
         guard let imageBuffer = sampleBuffer.imageBuffer else { return }
 
         let ciImage = CIImage(cvImageBuffer: imageBuffer)
@@ -312,30 +330,18 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
         // Always update the latest frame (for on-demand grabFrame())
         onFrame(jpegData, cgImage)
 
-        // Change detection for auto-send mode
-        if let onChange = onSignificantChange {
+        // Change detection for auto-send mode (only when screen actually changed)
+        if let onChange = onSignificantChange, hasChanges || isFirstFrame {
             let mode = UserDefaults.standard.string(forKey: "screenShareMode") ?? "onDemand"
             guard mode == "auto" else { return }
 
             let now = CFAbsoluteTimeGetCurrent()
             let interval = UserDefaults.standard.double(forKey: "autoSendInterval")
-            let minInterval = interval > 0 ? interval : 10.0
-            guard now - lastSendTime >= minInterval else { return }
+            let minInterval = interval > 0 ? interval : 5.0
 
-            let sensitivity = UserDefaults.standard.double(forKey: "changeSensitivity")
-            let threshold = sensitivity > 0 ? sensitivity / 100.0 : 0.15
-
-            let currentSize = jpegData.count
-            let sizeDiff: Double
-            if lastSentFrameSize > 0 {
-                sizeDiff = abs(Double(currentSize - lastSentFrameSize)) / Double(lastSentFrameSize)
-            } else {
-                sizeDiff = 1.0  // First frame always counts as changed
-            }
-
-            if sizeDiff >= threshold {
-                lastSentFrameSize = currentSize
+            if isFirstFrame || now - lastSendTime >= minInterval {
                 lastSendTime = now
+                isFirstFrame = false
                 onChange(jpegData, cgImage)
             }
         }
@@ -343,8 +349,8 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
 
     /// Reset change detection state (e.g., when stopping capture).
     func resetChangeDetection() {
-        lastSentFrameSize = 0
         lastSendTime = 0
+        isFirstFrame = true
     }
 }
 

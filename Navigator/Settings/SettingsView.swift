@@ -21,7 +21,7 @@ struct SettingsView: View {
             PersonalityTab(coordinator: coordinator)
                 .tabItem { Label("Personality", systemImage: "person.crop.circle") }
         }
-        .frame(width: 480, height: 340)
+        .frame(width: 480, height: 380)
     }
 }
 
@@ -162,8 +162,10 @@ struct ScreenTab: View {
     @AppStorage("captureWidth") private var captureWidth = 768
     @AppStorage("jpegQuality") private var jpegQuality = 0.8
     @AppStorage("screenShareMode") private var screenShareMode = "onDemand"
-    @AppStorage("autoSendInterval") private var autoSendInterval = 10.0
-    @AppStorage("changeSensitivity") private var changeSensitivity = 15.0
+    @AppStorage("autoSendInterval") private var autoSendInterval = 5.0
+
+    /// Whether the app has Accessibility permission (checked on appear).
+    @State private var axAuthorized = false
 
     private let resolutionPresets: [(label: String, width: Int, tokens: Int)] = [
         ("768\u{00D7}432 (Token-efficient)", 768, 258),
@@ -184,48 +186,60 @@ struct ScreenTab: View {
 
     var body: some View {
         Form {
-            Section("Sharing Mode") {
+            Section("Screen Context") {
+                HStack {
+                    Label(
+                        axAuthorized ? "Accessibility enabled" : "Accessibility not enabled",
+                        systemImage: axAuthorized ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(axAuthorized ? .green : .orange)
+
+                    Spacer()
+
+                    if !axAuthorized {
+                        Button("Open Settings") {
+                            NSWorkspace.shared.open(
+                                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+                            )
+                        }
+                        .font(.caption)
+                    }
+                }
+
+                Text("While screen sharing is active, selected text, window title, and app name are tracked automatically and sent when they change. Requires Accessibility permission.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Video Frames") {
                 Picker("Mode", selection: $screenShareMode) {
                     Text("On-demand").tag("onDemand")
                     Text("Auto (change detection)").tag("auto")
                 }
 
                 if screenShareMode == "onDemand" {
-                    Text("Frames sent only when you ask (voice command or button). Most token-efficient.")
+                    Text("Screenshots sent only when you ask (voice command or button). Most token-efficient.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("Frames sent automatically when screen content changes. Uses more tokens but gives the AI continuous visual context.")
+                    Text("Screenshots sent automatically when screen content changes. Uses more tokens but gives continuous visual context.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            }
 
-            if screenShareMode == "auto" {
-                Section("Auto-Send") {
+                if screenShareMode == "auto" {
                     HStack {
                         Text("Min interval")
-                        Slider(value: $autoSendInterval, in: 5...30, step: 1)
+                        Slider(value: $autoSendInterval, in: 3...30, step: 1)
                         Text("\(Int(autoSendInterval))s")
                             .font(.caption)
                             .frame(width: 30, alignment: .trailing)
                     }
-
-                    HStack {
-                        Text("Sensitivity")
-                        Slider(value: $changeSensitivity, in: 5...30, step: 1)
-                        Text("\(Int(changeSensitivity))%")
-                            .font(.caption)
-                            .frame(width: 35, alignment: .trailing)
-                    }
-
-                    Text("Lower sensitivity sends more frames (detects smaller changes). Higher interval conserves tokens.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 
-            Section("Capture Resolution") {
+            Section("Capture Quality") {
                 Picker("Resolution", selection: $captureWidth) {
                     ForEach(resolutionPresets, id: \.width) { preset in
                         Text("\(preset.label) — ~\(preset.tokens) tokens").tag(preset.width)
@@ -235,22 +249,20 @@ struct ScreenTab: View {
                 Text("~\(currentTokensPerFrame) tokens/frame · ~\(estimatedFrameBudget) frames per 30-min session")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
 
-            Section("JPEG Quality") {
                 HStack {
+                    Text("JPEG quality")
                     Slider(value: $jpegQuality, in: 0.3...1.0, step: 0.1)
                     Text("\(Int(jpegQuality * 100))%")
                         .font(.caption)
                         .frame(width: 35, alignment: .trailing)
                 }
-
-                Text("Lower quality reduces file size. 80% is a good balance for code readability.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            axAuthorized = ScreenAccessibility.isAuthorized
+        }
     }
 }
 

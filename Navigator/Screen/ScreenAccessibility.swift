@@ -19,6 +19,9 @@ enum ScreenAccessibility {
         let focusedText: String?
     }
 
+    /// Throttle counter for AX error logging.
+    private static var axErrorLogCount = 0
+
     /// Check if the app has Accessibility permission.
     static var isAuthorized: Bool {
         AXIsProcessTrusted()
@@ -37,6 +40,11 @@ enum ScreenAccessibility {
         guard isAuthorized else { return nil }
 
         guard let frontApp = NSWorkspace.shared.frontmostApplication else { return nil }
+
+        // AIDEV-NOTE: Skip our own app — when Navigator is frontmost (e.g., user
+        // clicked the menu bar), the AX context is meaningless for screen sharing.
+        if frontApp.bundleIdentifier == Bundle.main.bundleIdentifier { return nil }
+
         let appName = frontApp.localizedName ?? "Unknown"
         let pid = frontApp.processIdentifier
 
@@ -66,6 +74,13 @@ enum ScreenAccessibility {
             if let text = fullText, text.count <= 5000 {
                 focusedText = text
             }
+        } else if axErrorLogCount < 3 || axErrorLogCount % 50 == 0 {
+            // AIDEV-NOTE: Throttled AX error logging to avoid console spam.
+            // -25204 (cannotComplete) often means TCC permission mismatch with debug builds.
+            axErrorLogCount += 1
+            print("[ScreenAccessibility] kAXFocusedUIElement failed for \(appName): \(focusedResult.rawValue) (occurrence #\(axErrorLogCount))")
+        } else {
+            axErrorLogCount += 1
         }
 
         // Clean up empty strings
@@ -85,7 +100,16 @@ enum ScreenAccessibility {
     private static func getWindowTitle(from appElement: AXUIElement) -> String? {
         var windowValue: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &windowValue)
-        guard result == .success, let window = windowValue else { return nil }
+        guard result == .success, let window = windowValue else {
+            // AIDEV-NOTE: Some apps (Zed, some Electron apps) don't expose kAXFocusedWindow.
+            // Try falling back to the first window in the window list.
+            var windowList: CFTypeRef?
+            let listResult = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowList)
+            if listResult == .success, let windows = windowList as? [AXUIElement], let firstWindow = windows.first {
+                return getStringAttribute(from: firstWindow, attribute: kAXTitleAttribute)
+            }
+            return nil
+        }
         return getStringAttribute(from: window as! AXUIElement, attribute: kAXTitleAttribute)
     }
 

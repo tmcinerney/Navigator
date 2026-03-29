@@ -64,10 +64,20 @@ final class AppCoordinator {
     /// changes meaningfully. Selected text and metadata are always sent (tiny).
     private var lastSentOCRText: String?
 
+    /// Last AX context sent to Gemini — used to avoid resending identical state.
+    /// AIDEV-NOTE: Tracks (appName, windowTitle, selectedText) tuple. AX polling
+    /// at 2Hz generates frequent reads but we only send when something changes.
+    private var lastSentAXAppName: String?
+    private var lastSentAXWindowTitle: String?
+    private var lastSentAXSelectedText: String?
+
     // MARK: - Tasks
 
     private var audioSendTask: Task<Void, Never>?
     private var eventProcessTask: Task<Void, Never>?
+    private var axPollingTask: Task<Void, Never>?
+    /// Debounce work item for AX context sends — 1s trailing debounce.
+    private var axDebounceTask: Task<Void, Never>?
 
     // AIDEV-NOTE: Auto-retry for transient Gemini connection failures. The server
     // sometimes closes the WebSocket immediately after setupComplete (possibly rate
@@ -232,6 +242,10 @@ final class AppCoordinator {
         isNaviSpeaking = false
         isMuted = false
         lastSentOCRText = nil
+        lastSentAXAppName = nil
+        lastSentAXWindowTitle = nil
+        lastSentAXSelectedText = nil
+        stopAXPolling()
 
         voiceProcessor.stop()
         await screenCapture.stopCapturing()
@@ -299,6 +313,7 @@ final class AppCoordinator {
             }
             try await screenCapture.startWithPicker()
             print("[Navi] Screen sharing started: \(screenCapture.shareDescription)")
+            startAXPolling()
         } catch {
             print("[Navi] Screen share error: \(error)")
         }
@@ -306,6 +321,7 @@ final class AppCoordinator {
 
     /// Stop screen sharing.
     func stopScreenShare() async {
+        stopAXPolling()
         screenCapture.onFrameReadyToSend = nil
         await screenCapture.stopCapturing()
         print("[Navi] Screen sharing stopped")
@@ -413,6 +429,13 @@ final class AppCoordinator {
             let context = "[Screen context]\n" + sections.joined(separator: "\n---\n")
             try await manager.sendRealtimeText(context)
 
+            // Update AX dedup state so the polling loop doesn't resend the same info
+            if let ctx = axContext {
+                lastSentAXAppName = ctx.appName
+                lastSentAXWindowTitle = ctx.windowTitle
+                lastSentAXSelectedText = ctx.selectedText
+            }
+
             // Log what was included
             let parts = [
                 axContext?.appName != nil ? "app" : nil,
@@ -422,6 +445,101 @@ final class AppCoordinator {
             print("[Navi] Sent screen context: \(parts.joined(separator: "+"))")
         } catch {
             print("[Navi] Error sending screen context: \(error)")
+        }
+    }
+
+    // MARK: - AX Polling
+
+    /// Start polling the Accessibility API at 2Hz for selection/focus changes.
+    /// AIDEV-NOTE: AX calls are ~1-5ms, so 2Hz polling is negligible CPU. This approach
+    /// avoids AXObserver's CFRunLoop complexity and stays safely in Swift Concurrency.
+    /// Only sends when (appName, windowTitle, selectedText) actually changes.
+    private func startAXPolling() {
+        axPollingTask?.cancel()
+        axPollingTask = Task {
+            print("[Navi] AX polling started (2Hz)")
+            var pollCount = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { break }
+                guard screenCapture.isCapturing, sessionManager != nil else { continue }
+
+                let ctx = ScreenAccessibility.isAuthorized
+                    ? ScreenAccessibility.getFocusedAppContext()
+                    : nil
+
+                // Log periodically for diagnostics (every 10s = 20 polls)
+                pollCount += 1
+                if pollCount == 1 || pollCount % 20 == 0 {
+                    if let ctx {
+                        print("[Navi] AX poll #\(pollCount): app=\(ctx.appName), window=\(ctx.windowTitle ?? "nil"), selection=\(ctx.selectedText != nil ? "\(ctx.selectedText!.count) chars" : "none")")
+                    } else {
+                        print("[Navi] AX poll #\(pollCount): no context (self or not authorized)")
+                    }
+                }
+
+                guard let ctx else { continue }
+
+                // Check if anything changed
+                let appChanged = ctx.appName != lastSentAXAppName
+                let windowChanged = ctx.windowTitle != lastSentAXWindowTitle
+                let selectionChanged = ctx.selectedText != lastSentAXSelectedText
+
+                guard appChanged || windowChanged || selectionChanged else { continue }
+
+                // Debounce: cancel previous pending send, schedule new one after 1s
+                axDebounceTask?.cancel()
+                let snapshot = ctx
+                axDebounceTask = Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled else { return }
+                    await sendAccessibilityContext(snapshot)
+                }
+            }
+            print("[Navi] AX polling stopped")
+        }
+    }
+
+    /// Stop AX polling.
+    private func stopAXPolling() {
+        axPollingTask?.cancel()
+        axPollingTask = nil
+        axDebounceTask?.cancel()
+        axDebounceTask = nil
+    }
+
+    /// Send lightweight AX-only context to Gemini (no OCR, no video frame).
+    /// AIDEV-NOTE: This is the decoupled AX path — called by the polling loop when
+    /// selection/focus changes. Much cheaper than sendScreenContext() which includes OCR.
+    private func sendAccessibilityContext(_ ctx: ScreenAccessibility.FocusedAppContext) async {
+        guard let manager = sessionManager else { return }
+
+        var sections: [String] = []
+        sections.append("Application: \(ctx.appName)")
+        if let title = ctx.windowTitle {
+            sections.append("Window: \(title)")
+        }
+        if let selected = ctx.selectedText {
+            sections.append("Selected text:\n\(selected)")
+        }
+
+        do {
+            let context = "[Screen context]\n" + sections.joined(separator: "\n---\n")
+            try await manager.sendRealtimeText(context)
+
+            // Update dedup state
+            lastSentAXAppName = ctx.appName
+            lastSentAXWindowTitle = ctx.windowTitle
+            lastSentAXSelectedText = ctx.selectedText
+
+            let parts = [
+                "app",
+                ctx.windowTitle != nil ? "window" : nil,
+                ctx.selectedText != nil ? "selection(\(ctx.selectedText!.count))" : nil
+            ].compactMap { $0 }
+            print("[Navi] Sent AX context: \(parts.joined(separator: "+"))")
+        } catch {
+            print("[Navi] Error sending AX context: \(error)")
         }
     }
 
