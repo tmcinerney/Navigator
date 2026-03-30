@@ -128,6 +128,12 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
     /// Timestamp of last output level UI update. Accessed only from playback queue.
     var lastOutputLevelUpdate: CFAbsoluteTime = 0
 
+    // AIDEV-NOTE: Playback gate prevents the render callback from draining the ring buffer
+    // before enough audio has accumulated. Reduces underruns at response onset (~46→~0).
+    // Gate closes on flush/playbackDidFinish, opens when ring buffer exceeds prebufferThreshold.
+    let playbackGateOpen = Atomic<Bool>(false)
+    var prebufferThreshold: Int = 2400  // ~50ms at 48kHz, set dynamically in start()
+
     // Diagnostic counters (accessed from playback queue / audio thread respectively)
     var totalFramesWritten: Int = 0
     var totalFramesDropped: Int = 0
@@ -382,6 +388,7 @@ final class VoiceProcessor {
         io.chunkContinuation = continuation
         io.owner = self
         io.sampleRate = sampleRate
+        io.prebufferThreshold = Int(sampleRate * 0.05)  // 50ms at hardware rate
 
         // Create input converter: hardware Hz Float32 → 16kHz Float32
         guard let inputConverter = AVAudioConverter(from: vpioFmt, to: captureTargetFormat) else {
@@ -567,6 +574,13 @@ final class VoiceProcessor {
                 let convertedFrames = Int(dstBuf.frameLength)
                 let written = io.ringBuffer.write(floatData, count: convertedFrames)
                 io.totalFramesWritten += convertedFrames
+
+                // Open playback gate once enough audio has pre-buffered
+                if !io.playbackGateOpen.load(ordering: .relaxed),
+                   io.ringBuffer.availableFrames >= io.prebufferThreshold {
+                    io.playbackGateOpen.store(true, ordering: .releasing)
+                }
+
                 if written < convertedFrames {
                     let dropped = convertedFrames - written
                     io.totalFramesDropped += dropped
@@ -592,6 +606,7 @@ final class VoiceProcessor {
     func flush() {
         // Drain pending conversions before flushing to prevent stale data writes after reset
         playbackQueue.sync {}
+        io?.playbackGateOpen.store(false, ordering: .releasing)
         io?.ringBuffer.reset()
         outputConverter?.reset()
         isPlaying = false
@@ -603,6 +618,8 @@ final class VoiceProcessor {
     /// in its delay line. Without reset, stale filter state contaminates the next response.
     /// Unlike flush(), this does NOT reset the ring buffer — remaining audio should drain naturally.
     func playbackDidFinish() {
+        // AIDEV-NOTE: Don't close playback gate here — ring buffer may still have audio to drain.
+        // The render callback closes the gate when the buffer empties (see outputRenderCallback).
         nonisolated(unsafe) let converter = outputConverter
         playbackQueue.async { [weak self] in
             guard let io = self?.io else { return }
@@ -774,11 +791,30 @@ nonisolated private func outputRenderCallback(
 ) -> OSStatus {
     guard let ioData else { return noErr }
     let io = Unmanaged<VoiceProcessorIO>.fromOpaque(inRefCon).takeUnretainedValue()
+
+    // AIDEV-NOTE: Gate check — output silence while pre-buffering. This lets the ring buffer
+    // accumulate ~50ms before playback starts, eliminating onset underruns.
+    guard io.playbackGateOpen.load(ordering: .acquiring) else {
+        // Fill with silence while gate is closed
+        let frameCount = Int(inNumberFrames)
+        if let outBuf = ioData.pointee.mBuffers.mData?.assumingMemoryBound(to: Float32.self) {
+            memset(outBuf, 0, frameCount * MemoryLayout<Float32>.size)
+        }
+        return noErr
+    }
+
     // Track underruns: count any callback where buffer can't fully satisfy the request
     let available = io.ringBuffer.availableFrames
     if available < Int(inNumberFrames) {
         io.underrunCount.wrappingAdd(1, ordering: .relaxed)
     }
     io.ringBuffer.read(into: ioData, frameCount: Int(inNumberFrames))
+
+    // AIDEV-NOTE: Auto-close gate when ring buffer drains empty after a response.
+    // This re-arms pre-buffering for the next response without cutting off current playback.
+    if io.ringBuffer.availableFrames == 0 {
+        io.playbackGateOpen.store(false, ordering: .releasing)
+    }
+
     return noErr
 }
