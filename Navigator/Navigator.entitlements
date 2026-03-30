@@ -2,17 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- AIDEV-NOTE: App Sandbox disabled to enable Accessibility API access.
-	     Sandboxed apps cannot read other apps' AX attributes (window titles,
-	     selected text, focused elements) even with Accessibility permission.
-	     Re-enable if Mac App Store distribution is needed (AX will break). -->
-	<key>com.apple.security.app-sandbox</key>
-	<false/>
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
 	<key>com.apple.security.network.client</key>
-	<true/>
-	<key>com.apple.security.files.user-selected.read-only</key>
 	<true/>
 </dict>
 </plist>

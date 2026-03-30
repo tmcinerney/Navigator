@@ -1,4 +1,7 @@
 import SwiftUI
+import AVFoundation
+import Combine
+import ScreenCaptureKit
 
 /// Tabbed settings window for Navigator.
 struct SettingsView: View {
@@ -33,8 +36,38 @@ struct GeneralTab: View {
     @AppStorage("defaultPanelState") private var defaultPanelState = "pill"
     @AppStorage("defaultTranscriptOn") private var defaultTranscriptOn = false
 
+    @State private var micStatus: PermissionStatus = .unknown
+    @State private var axStatus: PermissionStatus = .unknown
+    @State private var screenStatus: PermissionStatus = .unknown
+
     var body: some View {
         Form {
+            Section("Permissions") {
+                PermissionRow(
+                    name: "Microphone",
+                    icon: "mic.fill",
+                    status: micStatus,
+                    onRequest: requestMicrophone,
+                    onOpenSettings: { openSettings("com.apple.preference.security?Privacy_Microphone") }
+                )
+
+                PermissionRow(
+                    name: "Accessibility",
+                    icon: "accessibility",
+                    status: axStatus,
+                    onRequest: requestAccessibility,
+                    onOpenSettings: { openSettings("com.apple.preference.security?Privacy_Accessibility") }
+                )
+
+                PermissionRow(
+                    name: "Screen Recording",
+                    icon: "rectangle.on.rectangle",
+                    status: screenStatus,
+                    onRequest: requestScreenCapture,
+                    onOpenSettings: { openSettings("com.apple.preference.security?Privacy_ScreenCapture") }
+                )
+            }
+
             Section("Startup") {
                 Toggle("Launch at login", isOn: $launchAtLogin)
                 Toggle("Show panel on startup", isOn: $showPanelOnStartup)
@@ -49,6 +82,100 @@ struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { refreshPermissions() }
+        .onReceive(Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()) { _ in
+            refreshPermissions()
+        }
+    }
+
+    private func refreshPermissions() {
+        // Microphone
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: micStatus = .granted
+        case .denied, .restricted: micStatus = .denied
+        case .notDetermined: micStatus = .notRequested
+        @unknown default: micStatus = .unknown
+        }
+
+        // Accessibility
+        axStatus = AXIsProcessTrusted() ? .granted : .notRequested
+
+        // Screen capture
+        screenStatus = CGPreflightScreenCaptureAccess() ? .granted : .notRequested
+    }
+
+    private func requestMicrophone() {
+        AVCaptureDevice.requestAccess(for: .audio) { _ in
+            Task { @MainActor in refreshPermissions() }
+        }
+    }
+
+    private func requestAccessibility() {
+        let options = [kAXTrustedCheckOptionPrompt.takeRetainedValue(): true] as CFDictionary
+        AXIsProcessTrustedWithOptions(options)
+        // Delay refresh — user needs time to approve
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            refreshPermissions()
+        }
+    }
+
+    private func requestScreenCapture() {
+        CGRequestScreenCaptureAccess()
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            refreshPermissions()
+        }
+    }
+
+    private func openSettings(_ urlString: String) {
+        if let url = URL(string: "x-apple.systempreferences:\(urlString)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+// MARK: - Permission Helpers
+
+enum PermissionStatus {
+    case unknown, notRequested, granted, denied
+}
+
+struct PermissionRow: View {
+    let name: String
+    let icon: String
+    let status: PermissionStatus
+    let onRequest: () -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack {
+            Label(name, systemImage: icon)
+
+            Spacer()
+
+            switch status {
+            case .granted:
+                Label("Granted", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            case .denied:
+                HStack(spacing: 8) {
+                    Label("Denied", systemImage: "xmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Button("Open Settings") { onOpenSettings() }
+                        .font(.caption)
+                }
+            case .notRequested:
+                Button("Request") { onRequest() }
+                    .font(.caption)
+            case .unknown:
+                Label("Unknown", systemImage: "questionmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
@@ -164,9 +291,6 @@ struct ScreenTab: View {
     @AppStorage("screenShareMode") private var screenShareMode = "onDemand"
     @AppStorage("autoSendInterval") private var autoSendInterval = 5.0
 
-    /// Whether the app has Accessibility permission (checked on appear).
-    @State private var axAuthorized = false
-
     private let resolutionPresets: [(label: String, width: Int, tokens: Int)] = [
         ("768\u{00D7}432 (Token-efficient)", 768, 258),
         ("1024\u{00D7}576 (Balanced)", 1024, 770),
@@ -186,32 +310,6 @@ struct ScreenTab: View {
 
     var body: some View {
         Form {
-            Section("Screen Context") {
-                HStack {
-                    Label(
-                        axAuthorized ? "Accessibility enabled" : "Accessibility not enabled",
-                        systemImage: axAuthorized ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(axAuthorized ? .green : .orange)
-
-                    Spacer()
-
-                    if !axAuthorized {
-                        Button("Open Settings") {
-                            NSWorkspace.shared.open(
-                                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-                            )
-                        }
-                        .font(.caption)
-                    }
-                }
-
-                Text("While screen sharing is active, selected text, window title, and app name are tracked automatically and sent when they change. Requires Accessibility permission.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             Section("Video Frames") {
                 Picker("Mode", selection: $screenShareMode) {
                     Text("On-demand").tag("onDemand")
@@ -260,9 +358,6 @@ struct ScreenTab: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            axAuthorized = ScreenAccessibility.isAuthorized
-        }
     }
 }
 

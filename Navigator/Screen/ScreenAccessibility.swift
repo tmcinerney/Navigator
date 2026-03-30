@@ -53,9 +53,19 @@ enum ScreenAccessibility {
         // Get focused window title
         let windowTitle = getWindowTitle(from: appRef)
 
-        // Get focused UI element for selected text
+        // AIDEV-NOTE: Try two paths to get the focused element:
+        // 1. Per-app element (standard) — AXUIElementCreateApplication(pid)
+        // 2. System-wide element (fallback) — AXUIElementCreateSystemWide()
+        // Path 2 can bypass TCC/signing issues on macOS Tahoe beta where
+        // per-app AX calls fail with -25204 despite AXIsProcessTrusted()==true.
         var focusedElement: CFTypeRef?
-        let focusedResult = AXUIElementCopyAttributeValue(appRef, kAXFocusedUIElementAttribute as CFString, &focusedElement)
+        var focusedResult = AXUIElementCopyAttributeValue(appRef, kAXFocusedUIElementAttribute as CFString, &focusedElement)
+
+        // Fallback: try system-wide element if per-app fails
+        if focusedResult != .success {
+            let systemWide = AXUIElementCreateSystemWide()
+            focusedResult = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedElement)
+        }
 
         var selectedText: String?
         var focusedText: String?
