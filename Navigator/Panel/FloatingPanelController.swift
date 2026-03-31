@@ -130,6 +130,7 @@ class FloatingPanelController: NSPanel {
 
 extension Notification.Name {
     static let naviCollapsePanel = Notification.Name("naviCollapsePanel")
+    static let naviTogglePanel = Notification.Name("naviTogglePanel")
 }
 
 // MARK: - SwiftUI Content

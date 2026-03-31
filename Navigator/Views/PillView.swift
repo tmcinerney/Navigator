@@ -25,47 +25,80 @@ struct PillView: View {
             .buttonStyle(.plain)
             .help("Expand panel")
 
-            // Controls
+            // Controls — stop (secondary, left) then play/pause (primary, right)
             HStack(spacing: 6) {
-                // Mic toggle
-                Button(action: { coordinator.toggleMute() }) {
-                    Image(systemName: coordinator.isMuted ? "mic.slash.fill" : "mic.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(.primary.opacity(0.1)))
-                }
-                .buttonStyle(.plain)
-                .help(coordinator.isMuted ? "Unmute microphone" : "Mute microphone")
-
-                // Stop / Start
-                Button(action: {
-                    Task {
-                        if coordinator.sessionState == .connected {
-                            await coordinator.stopSession()
-                        } else {
-                            await coordinator.startSession()
-                        }
+                // Stop — only shown when session is active, secondary position
+                if isSessionActive {
+                    Button(action: {
+                        Task { await coordinator.stopSession() }
+                    }) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.red.opacity(0.7))
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color.red.opacity(0.1)))
                     }
+                    .buttonStyle(.plain)
+                    .help("Stop session")
+                }
+
+                // Play / Pause — primary button, always on the right
+                Button(action: {
+                    Task { await primaryButtonAction() }
                 }) {
-                    Image(systemName: coordinator.sessionState == .connected ? "stop.fill" : "play.fill")
+                    Image(systemName: primaryButtonIcon)
                         .font(.system(size: 10))
-                        .foregroundStyle(coordinator.sessionState == .connected ? .red : .green)
+                        .foregroundStyle(primaryButtonColor)
                         .frame(width: 24, height: 24)
-                        .background(
-                            Circle().fill(
-                                coordinator.sessionState == .connected
-                                    ? Color.red.opacity(0.15)
-                                    : Color.green.opacity(0.15)
-                            )
-                        )
+                        .background(Circle().fill(primaryButtonColor.opacity(0.15)))
                 }
                 .buttonStyle(.plain)
-                .help(coordinator.sessionState == .connected ? "Stop session" : "Start session")
+                .help(primaryButtonTooltip)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(width: 240)
+    }
+
+    // MARK: - Helpers
+
+    private var isSessionActive: Bool {
+        coordinator.sessionState == .connected || coordinator.sessionState == .paused
+    }
+
+    private func primaryButtonAction() async {
+        switch coordinator.sessionState {
+        case .connected:
+            coordinator.pauseSession()
+        case .paused:
+            await coordinator.resumeSession()
+        default:
+            await coordinator.startSession()
+        }
+    }
+
+    private var primaryButtonIcon: String {
+        switch coordinator.sessionState {
+        case .connected: return "pause.fill"
+        case .paused: return "play.fill"
+        default: return "play.fill"
+        }
+    }
+
+    private var primaryButtonColor: Color {
+        switch coordinator.sessionState {
+        case .connected: return .secondary
+        case .paused: return .blue
+        default: return .green
+        }
+    }
+
+    private var primaryButtonTooltip: String {
+        switch coordinator.sessionState {
+        case .connected: return "Pause session"
+        case .paused: return "Resume session"
+        default: return "Start session"
+        }
     }
 }

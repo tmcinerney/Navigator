@@ -62,13 +62,21 @@ struct TranscriptView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // AIDEV-NOTE: Two triggers needed — count for new entries,
+            // last entry text for streaming updates to the same entry.
             .onChange(of: transcript.count) { _, _ in
-                // Auto-scroll to latest message
-                if let last = transcript.last {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
-                }
+                scrollToBottom(proxy: proxy)
+            }
+            .onChange(of: transcript.last?.text) { _, _ in
+                scrollToBottom(proxy: proxy)
+            }
+        }
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy) {
+        if let last = transcript.last {
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo(last.id, anchor: .bottom)
             }
         }
     }

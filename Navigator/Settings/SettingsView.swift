@@ -6,6 +6,7 @@ import ScreenCaptureKit
 /// Tabbed settings window for Navigator.
 struct SettingsView: View {
     @Bindable var coordinator: AppCoordinator
+    var hotkeyManager: HotkeyManager?
 
     var body: some View {
         TabView {
@@ -21,10 +22,13 @@ struct SettingsView: View {
             ScreenTab()
                 .tabItem { Label("Screen", systemImage: "display") }
 
+            ShortcutsTab(hotkeyManager: hotkeyManager, onShortcutChanged: { hotkeyManager?.reload() })
+                .tabItem { Label("Shortcuts", systemImage: "keyboard") }
+
             PersonalityTab(coordinator: coordinator)
                 .tabItem { Label("Personality", systemImage: "person.crop.circle") }
         }
-        .frame(width: 480, height: 380)
+        .frame(width: 480, height: 420)
     }
 }
 
@@ -290,6 +294,7 @@ struct ScreenTab: View {
     @AppStorage("jpegQuality") private var jpegQuality = 0.8
     @AppStorage("screenShareMode") private var screenShareMode = "onDemand"
     @AppStorage("autoSendInterval") private var autoSendInterval = 5.0
+    @AppStorage("autoSendWaitsForTurn") private var autoSendWaitsForTurn = false
 
     private let resolutionPresets: [(label: String, width: Int, tokens: Int)] = [
         ("768\u{00D7}432 (Token-efficient)", 768, 258),
@@ -334,6 +339,12 @@ struct ScreenTab: View {
                             .font(.caption)
                             .frame(width: 30, alignment: .trailing)
                     }
+
+                    Toggle("Wait for model to finish speaking", isOn: $autoSendWaitsForTurn)
+
+                    Text("When enabled, auto-sent frames wait until the model finishes its current turn. On-demand sends (button or voice command) always send immediately.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -355,6 +366,58 @@ struct ScreenTab: View {
                         .font(.caption)
                         .frame(width: 35, alignment: .trailing)
                 }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Shortcuts Tab
+
+struct ShortcutsTab: View {
+    var hotkeyManager: HotkeyManager?
+    var onShortcutChanged: (() -> Void)?
+
+    var body: some View {
+        Form {
+            Section("Global Keyboard Shortcuts") {
+                ShortcutRecorderView(
+                    label: "Pause / Resume",
+                    defaultCombo: .defaultMuteToggle,
+                    userDefaultsKey: KeyCombo.muteToggleKey,
+                    hotkeyManager: hotkeyManager,
+                    onChange: onShortcutChanged
+                )
+
+                ShortcutRecorderView(
+                    label: "Toggle Screen Share",
+                    defaultCombo: .defaultScreenToggle,
+                    userDefaultsKey: KeyCombo.screenToggleKey,
+                    hotkeyManager: hotkeyManager,
+                    onChange: onShortcutChanged
+                )
+
+                ShortcutRecorderView(
+                    label: "Toggle Panel",
+                    defaultCombo: .defaultPanelToggle,
+                    userDefaultsKey: KeyCombo.panelToggleKey,
+                    hotkeyManager: hotkeyManager,
+                    onChange: onShortcutChanged
+                )
+
+                ShortcutRecorderView(
+                    label: "Toggle Session",
+                    defaultCombo: .defaultSessionToggle,
+                    userDefaultsKey: KeyCombo.sessionToggleKey,
+                    hotkeyManager: hotkeyManager,
+                    onChange: onShortcutChanged
+                )
+            }
+
+            Section {
+                Text("Global shortcuts work when any app is focused. Requires Accessibility permission (see General tab).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

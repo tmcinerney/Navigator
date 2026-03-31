@@ -97,14 +97,18 @@ struct ExpandedView: View {
     private var controlsRow: some View {
         HStack {
             HStack(spacing: 10) {
-                // Mic — only highlight when session is active and not muted
-                ControlButton(
-                    systemName: coordinator.isMuted ? "mic.slash.fill" : "mic.fill",
-                    isActive: !coordinator.isMuted && coordinator.sessionState == .connected,
-                    activeColor: .primary,
-                    tooltip: coordinator.isMuted ? "Unmute microphone" : "Mute microphone",
-                    action: { coordinator.toggleMute() }
-                )
+                // Stop — secondary, left side, only when session active
+                if isSessionActive {
+                    ControlButton(
+                        systemName: "stop.fill",
+                        isActive: true,
+                        activeColor: .red,
+                        tooltip: "Stop session",
+                        action: {
+                            Task { await coordinator.stopSession() }
+                        }
+                    )
+                }
 
                 // Screen share
                 ControlButton(
@@ -131,17 +135,20 @@ struct ExpandedView: View {
 
             Spacer()
 
-            // Stop / Start toggle
+            // Play / Pause — primary button, always on the right
             ControlButton(
-                systemName: coordinator.sessionState == .connected ? "stop.fill" : "play.fill",
-                isActive: true,
-                activeColor: coordinator.sessionState == .connected ? .red : .green,
-                tooltip: coordinator.sessionState == .connected ? "Stop session" : "Start session",
+                systemName: primaryButtonIcon,
+                isActive: coordinator.sessionState == .paused,
+                activeColor: primaryButtonColor,
+                tooltip: primaryButtonTooltip,
                 action: {
                     Task {
-                        if coordinator.sessionState == .connected {
-                            await coordinator.stopSession()
-                        } else {
+                        switch coordinator.sessionState {
+                        case .connected:
+                            coordinator.pauseSession()
+                        case .paused:
+                            await coordinator.resumeSession()
+                        default:
                             await coordinator.startSession()
                         }
                     }
@@ -150,13 +157,46 @@ struct ExpandedView: View {
         }
     }
 
+    // MARK: - Primary Button
+
+    private var primaryButtonIcon: String {
+        switch coordinator.sessionState {
+        case .connected: return "pause.fill"
+        case .paused: return "play.fill"
+        default: return "play.fill"
+        }
+    }
+
+    private var primaryButtonColor: Color {
+        switch coordinator.sessionState {
+        case .connected: return .primary
+        case .paused: return .blue
+        default: return .green
+        }
+    }
+
+    private var primaryButtonTooltip: String {
+        switch coordinator.sessionState {
+        case .connected: return "Pause session"
+        case .paused: return "Resume session"
+        default: return "Start session"
+        }
+    }
+
     // MARK: - Helpers
+
+    /// Whether the session is active (connected or paused).
+    private var isSessionActive: Bool {
+        coordinator.sessionState == .connected || coordinator.sessionState == .paused
+    }
 
     private var statusLabel: String {
         switch coordinator.sessionState {
         case .disconnected: return "Disconnected"
         case .connecting: return "Connecting..."
         case .connected: return "Listening"
+        case .paused: return "Paused"
+        case .reconnecting: return "Reconnecting..."
         case .error: return "Error"
         }
     }
@@ -166,6 +206,8 @@ struct ExpandedView: View {
         case .disconnected: return .gray
         case .connecting: return .yellow
         case .connected: return .green
+        case .paused: return .blue
+        case .reconnecting: return .orange
         case .error: return .red
         }
     }

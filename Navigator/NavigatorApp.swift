@@ -1,10 +1,12 @@
 import SwiftUI
+import Combine
 
 @main
 struct NavigatorApp: App {
 
     @State private var coordinator: AppCoordinator
     @State private var panelController: FloatingPanelController?
+    @State private var hotkeyManager: HotkeyManager?
     @AppStorage("showPanelOnStartup") private var showPanelOnStartup = true
 
     init() {
@@ -27,6 +29,14 @@ struct NavigatorApp: App {
 
         _coordinator = State(initialValue: coord)
 
+        // AIDEV-NOTE: Defer hotkey registration until after the run loop is active.
+        // Registering NSEvent monitors during init() can interfere with event dispatch.
+        let hkm = HotkeyManager(coordinator: coord)
+        _hotkeyManager = State(initialValue: hkm)
+        DispatchQueue.main.async {
+            hkm.start()
+        }
+
         let showOnStartup = defaults.object(forKey: "showPanelOnStartup") as? Bool ?? true
         if showOnStartup {
             let panel = FloatingPanelController(coordinator: coord)
@@ -41,13 +51,15 @@ struct NavigatorApp: App {
         // Menubar
         MenuBarExtra("Navigator", systemImage: "waveform.circle") {
             Text("\(coordinator.assistantName) — \(statusText)")
+                .onReceive(NotificationCenter.default.publisher(for: .naviTogglePanel)) { _ in
+                    togglePanel()
+                }
 
             Divider()
 
             Button("Toggle Panel") {
                 togglePanel()
             }
-            .keyboardShortcut("p")
 
             Divider()
 
@@ -59,7 +71,7 @@ struct NavigatorApp: App {
                 Button("Share Screen...") {
                     Task { await coordinator.startScreenShare() }
                 }
-                .disabled(coordinator.sessionState != .connected)
+                .disabled(coordinator.sessionState != .connected && coordinator.sessionState != .paused)
             }
 
             SettingsLink {
@@ -76,7 +88,7 @@ struct NavigatorApp: App {
 
         // Settings window
         Settings {
-            SettingsView(coordinator: coordinator)
+            SettingsView(coordinator: coordinator, hotkeyManager: hotkeyManager)
         }
     }
 
@@ -85,6 +97,8 @@ struct NavigatorApp: App {
         case .disconnected: return "Disconnected"
         case .connecting: return "Connecting..."
         case .connected: return "Connected"
+        case .paused: return "Paused"
+        case .reconnecting: return "Reconnecting..."
         case .error(let msg): return "Error: \(msg)"
         }
     }

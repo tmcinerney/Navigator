@@ -16,6 +16,8 @@ struct StatusDot: View {
         case .disconnected: return .gray
         case .connecting: return .yellow
         case .connected: return .green
+        case .paused: return .blue
+        case .reconnecting: return .orange
         case .error: return .red
         }
     }
