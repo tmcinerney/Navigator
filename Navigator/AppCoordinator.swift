@@ -18,6 +18,8 @@ final class AppCoordinator {
         case disconnected
         case connecting
         case connected
+        case paused
+        case reconnecting
         case error(String)
     }
 
@@ -86,6 +88,13 @@ final class AppCoordinator {
     private var autoRetryCount = 0
     private let maxAutoRetries = 2
 
+    // AIDEV-NOTE: Audio buffer for seamless reconnection. When goAway fires, we keep
+    // the mic running and buffer chunks here instead of sending them. Once reconnected,
+    // the buffer is flushed through the new connection so the user's speech isn't lost.
+    private var isBufferingAudio = false
+    private var audioBuffer: [Data] = []
+    private let maxBufferChunks = 480 // ~30s at 16kHz/100ms chunks
+
     // MARK: - Configuration
 
     /// The assistant's display name, configurable in Settings > Personality.
@@ -105,37 +114,69 @@ final class AppCoordinator {
     }
 
     // AIDEV-NOTE: System instructions are split into core (immutable) and persona (user-configurable).
-    // Core instructions define how the model processes screen context, handles OCR text,
-    // and avoids hallucination. These must always be present regardless of user settings.
-    // The persona section is what the user can customize (personality, tone, domain focus).
+    // Kept deliberately short (~95 tokens total) because session resumption on
+    // gemini-3.1-flash-live-preview breaks when systemInstruction exceeds ~200 tokens.
+    // See: https://discuss.ai.google.dev/t/136654
 
     /// Core system instructions — always included, not user-modifiable.
-    /// Defines screen context handling, anti-hallucination rules, and response format.
     private let coreSystemInstruction = """
-    You can hear the user via audio. \
-    The user may share their screen — when you receive an image, it shows their screen. \
-    You will also receive text messages prefixed with "[Screen context]" containing: \
-    the application name and window title, any text the user has selected/highlighted, \
-    and OCR-extracted text from the screen. \
-    When "Selected text" is present, it is EXACTLY what the user has highlighted — \
-    if they say "this", "this code", or "what I have selected", that is what they mean. \
-    The "Screen text" section is OCR-extracted and is accurate ground truth for all text, \
-    code, variable names, error messages, and terminal output. Use the image for visual \
-    layout and spatial context, but rely on the extracted text for precise content. \
-    If you receive an image without accompanying text, describe what you can see but \
-    do NOT guess or fabricate text you cannot clearly read. \
-    Keep responses concise and spoken — you're having a conversation, not writing documentation.
+    When screen sharing, "Selected text" in [Screen context] is exactly what the user highlighted. \
+    Trust OCR text over images for precise content. \
+    Keep responses concise and spoken.
     """
 
     /// Default persona — used when the user hasn't set a custom one.
     let defaultPersona = """
-    A pair programming companion. Be direct when you spot issues. \
-    Assume the user is a senior engineer. Be friendly and helpful like a good \
-    colleague sitting next to them. \
-    When the session starts, greet the user briefly and ask what they're working on.
+    A pair programming companion for a senior engineer. Be direct, friendly, and concise. \
+    Greet briefly on session start.
     """
 
     // MARK: - Session Lifecycle
+
+    /// Toggle the voice session: start if disconnected/error, stop if connected/paused.
+    func toggleSession() async {
+        switch sessionState {
+        case .connected, .paused:
+            await stopSession()
+        default:
+            await startSession()
+        }
+    }
+
+    /// Pause the session — stop sending audio/screen, keep WebSocket alive.
+    /// If goAway fires while paused, reconnection handles it silently.
+    func pauseSession() {
+        guard case .connected = sessionState else { return }
+        isMuted = true
+        // AIDEV-NOTE: Stop screen sharing updates while paused to save tokens.
+        // The capture pipeline stays configured so it can resume instantly.
+        if screenCapture.isCapturing {
+            stopAXPolling()
+        }
+        sessionState = .paused
+        print("[Navi] Session paused")
+    }
+
+    /// Resume a paused session — restart audio sending and screen updates.
+    func resumeSession() async {
+        guard case .paused = sessionState else { return }
+        isMuted = false
+        // Restart AX polling if screen sharing was active
+        if screenCapture.isCapturing {
+            startAXPolling()
+        }
+        sessionState = .connected
+        print("[Navi] Session resumed")
+    }
+
+    /// Toggle between paused and connected states.
+    func togglePause() async {
+        if case .paused = sessionState {
+            await resumeSession()
+        } else if case .connected = sessionState {
+            pauseSession()
+        }
+    }
 
     /// Start a voice session with Gemini.
     /// - Parameter resetRetryCount: Pass `false` when called from auto-retry to preserve the count.
@@ -178,30 +219,14 @@ final class AppCoordinator {
         let voiceName = UserDefaults.standard.string(forKey: "selectedVoice") ?? "Puck"
         let customPersona = UserDefaults.standard.string(forKey: "systemInstruction")
         let persona = (customPersona?.isEmpty ?? true) ? defaultPersona : customPersona!
-        // AIDEV-NOTE: Identity prefix and language hint are always prepended.
-        // Native audio models don't support speechConfig.languageCode, so language
-        // must be controlled via system instructions (per Google's recommendation).
-        let language = transcriptionLanguage
-        // AIDEV-NOTE: Both input and output language hints are needed. Native audio models
-        // do ASR language detection server-side and can't be controlled via API fields.
-        // System instructions are our only lever for language context.
-        let langName = languageDisplayName(for: language)
-        let languageHint = "The user speaks \(langName). ALWAYS respond in \(langName). "
-        // AIDEV-NOTE: Inject current time at session start so the model has a reference point.
-        // The model has no real clock — without this it hallucinates wildly wrong times.
-        let now = Date()
-        let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm a"
-        formatter.timeZone = .current
-        let timeString = formatter.string(from: now) // e.g. "6:10 PM"
-        let timezone = TimeZone.current.identifier    // e.g. "America/Los_Angeles"
-        let timeContext = "The current time is \(timeString) (\(timezone)). "
-        // AIDEV-NOTE: Assemble instruction as: identity + language + time + persona + core.
-        // Persona is user-configurable; core instructions are immutable system behavior.
-        let systemInstruction = "You are \(assistantName). \(languageHint)\(timeContext)\(persona) \(coreSystemInstruction)"
+        // AIDEV-NOTE: System instruction kept short (~95 tokens) to avoid breaking session
+        // resumption on gemini-3.1-flash-live-preview (breaks at ~200 tokens).
+        // Language hint removed: native audio models do ASR language detection server-side
+        // and the hint wasn't reliably working. Time context removed: not worth the tokens.
+        let systemInstruction = "You are \(assistantName). \(persona) \(coreSystemInstruction)"
 
         do {
-            print("[Navi] Connecting to Gemini Live API (voice: \(voiceName), lang: \(language))...")
+            print("[Navi] Connecting to Gemini Live API (voice: \(voiceName))...")
             try await manager.start(
                 apiKey: apiKey,
                 voiceName: voiceName,
@@ -241,6 +266,8 @@ final class AppCoordinator {
         // AIDEV-NOTE: Must reset before next session or send loop permanently suppresses audio
         isNaviSpeaking = false
         isMuted = false
+        isBufferingAudio = false
+        audioBuffer = []
         lastSentOCRText = nil
         lastSentAXAppName = nil
         lastSentAXWindowTitle = nil
@@ -254,12 +281,8 @@ final class AppCoordinator {
         sessionState = .disconnected
     }
 
-    /// Toggle mute on the microphone.
-    /// Uses a flag instead of stopping the audio engine so the AsyncStream
-    /// stays alive and the send loop doesn't terminate.
-    func toggleMute() {
-        isMuted.toggle()
-    }
+    // AIDEV-NOTE: toggleMute removed — pause/resume replaces it.
+    // isMuted is still used internally by pauseSession/resumeSession.
 
     // MARK: - Panel State
 
@@ -368,8 +391,16 @@ final class AppCoordinator {
     /// Auto-send a screen frame detected by change detection.
     /// AIDEV-NOTE: Called from ScreenCapture's onFrameReadyToSend callback when in auto mode.
     /// Only sends if there's an active session. Logs frame size for diagnostics.
+    /// When "autoSendWaitsForTurn" is enabled, defers sending while the model is speaking.
     private func autoSendFrame(_ jpegData: Data) async {
         guard let manager = sessionManager else { return }
+
+        // AIDEV-NOTE: Gate auto-sends behind isNaviSpeaking when user opts in.
+        // On-demand sends (sendScreenFrame) are NOT gated — user explicitly asked.
+        if UserDefaults.standard.bool(forKey: "autoSendWaitsForTurn") && isNaviSpeaking {
+            print("[Navi] Auto-send deferred — model is speaking")
+            return
+        }
 
         do {
             try await manager.sendVideo(jpegData)
@@ -543,6 +574,69 @@ final class AppCoordinator {
         }
     }
 
+    // MARK: - Session Reconnection
+
+    /// Handle goAway by reconnecting with the stored resumption handle.
+    /// Audio is buffered during reconnection and flushed afterward.
+    /// Preserves paused state if the session was paused when goAway arrived.
+    private func handleGoAway() async {
+        guard let manager = sessionManager else { return }
+        let handle = await manager.latestResumptionHandle
+        let wasPaused = sessionState == .paused
+
+        guard handle != nil else {
+            print("[Navi] GoAway received but no resumption handle available — cannot reconnect")
+            appendTranscript(speaker: "System", text: "Session ending — no resumption handle available.", type: .system)
+            return
+        }
+
+        sessionState = .reconnecting
+        isBufferingAudio = true
+        audioBuffer = []
+        isNaviSpeaking = false
+        voiceProcessor.flush()
+        print("[Navi] Audio buffering started, reconnecting...")
+
+        // Cancel the current event processing — we'll start a new one after reconnect
+        eventProcessTask?.cancel()
+        eventProcessTask = nil
+
+        do {
+            try await manager.reconnect()
+            print("[Navi] Reconnected successfully")
+
+            // AIDEV-NOTE: Restore paused state if we were paused when goAway fired.
+            // This means goAway during a coffee break reconnects silently without
+            // resuming audio sending.
+            sessionState = wasPaused ? .paused : .connected
+            sessionConnectedAt = Date()
+
+            // Flush buffered audio through the new connection (only if not paused)
+            let bufferedChunks = audioBuffer
+            audioBuffer = []
+            isBufferingAudio = false
+            if !wasPaused && !bufferedChunks.isEmpty {
+                print("[Navi] Flushing \(bufferedChunks.count) buffered audio chunks")
+                for chunk in bufferedChunks {
+                    try? await manager.sendAudio(chunk)
+                }
+            }
+
+            // Restart event processing on the new event stream
+            startEventProcessing(manager: manager)
+
+        } catch {
+            print("[Navi] Reconnection failed: \(error.localizedDescription)")
+            isBufferingAudio = false
+            audioBuffer = []
+            appendTranscript(speaker: "Error", text: "Reconnection failed: \(error.localizedDescription)", type: .error)
+            showTranscriptPanel()
+            sessionState = .error(error.localizedDescription)
+            await stopSession()
+            sessionState = .error(error.localizedDescription)
+        }
+    }
+
     // MARK: - Retry
 
     // AIDEV-NOTE: Retry must run in a SEPARATE Task, not inline in the event processing
@@ -620,6 +714,15 @@ final class AppCoordinator {
                     muteLogCount = 0
                 }
 
+                // AIDEV-NOTE: During reconnection, buffer audio locally instead of sending.
+                // The buffer is flushed after reconnect so the user's speech isn't lost.
+                if isBufferingAudio {
+                    if audioBuffer.count < maxBufferChunks {
+                        audioBuffer.append(chunk)
+                    }
+                    continue
+                }
+
                 try? await manager.sendAudio(chunk)
                 sendCount += 1
                 if sendCount <= 3 || sendCount % 100 == 0 {
@@ -657,7 +760,6 @@ final class AppCoordinator {
     private func handleEvent(_ event: GeminiEvent) async {
         switch event {
         case .audioOutput(let data):
-            print("[Navi] Received audio output: \(data.count) bytes")
             isNaviSpeaking = true
             voiceProcessor.schedule(data)
 
@@ -695,9 +797,14 @@ final class AppCoordinator {
             // turns. Sending clientContent causes immediate WebSocket disconnect.
             // The model will respond once server-side VAD detects user speech.
 
+        case .sessionResumptionUpdate(let handle, _):
+            if let handle {
+                await sessionManager?.storeResumptionHandle(handle)
+            }
+
         case .goAway(let timeLeft):
-            // AIDEV-TODO: Phase 4 will handle session rotation here.
-            print("[Navi] GoAway received, time left: \(timeLeft ?? "unknown")")
+            print("[Navi] GoAway received, time left: \(timeLeft ?? "unknown") — initiating reconnection")
+            await handleGoAway()
 
         case .error(let error):
             // Auto-retry transient disconnects (server closes immediately after setup)
