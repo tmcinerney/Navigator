@@ -142,6 +142,67 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(response.goAway?.timeLeft, "30s")
     }
 
+    func testSessionResumptionUpdateDecodes() throws {
+        let json = """
+        {
+            "sessionResumptionUpdate": {
+                "newHandle": "handle-uuid-123",
+                "resumable": true
+            }
+        }
+        """.data(using: .utf8)!
+
+        let response = try JSONDecoder().decode(ServerResponse.self, from: json)
+        XCTAssertNotNil(response.sessionResumptionUpdate)
+        XCTAssertEqual(response.sessionResumptionUpdate?.newHandle, "handle-uuid-123")
+        XCTAssertEqual(response.sessionResumptionUpdate?.resumable, true)
+    }
+
+    func testContextWindowCompressionEncodes() throws {
+        let config = ContextWindowCompressionConfig(
+            triggerTokens: 100_000,
+            slidingWindow: SlidingWindow(targetTokens: 50_000)
+        )
+
+        let data = try JSONEncoder().encode(config)
+        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(json["triggerTokens"] as? Int, 100_000)
+
+        let window = json["slidingWindow"] as! [String: Any]
+        XCTAssertEqual(window["targetTokens"] as? Int, 50_000)
+    }
+
+    func testSessionResumptionConfigEncodes() throws {
+        let config = SessionResumptionConfig(handle: "my-handle-uuid")
+
+        let data = try JSONEncoder().encode(config)
+        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(json["handle"] as? String, "my-handle-uuid")
+    }
+
+    func testSetupConfigWithCompressionAndResumption() throws {
+        let setup = SetupMessage(
+            setup: SetupConfig(
+                model: "models/gemini-3.1-flash-live-preview",
+                contextWindowCompression: ContextWindowCompressionConfig(
+                    triggerTokens: 100_000,
+                    slidingWindow: SlidingWindow(targetTokens: 50_000)
+                ),
+                sessionResumption: SessionResumptionConfig(handle: "resume-handle")
+            )
+        )
+
+        let data = try JSONEncoder().encode(setup)
+        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let setupDict = json["setup"] as! [String: Any]
+
+        XCTAssertNotNil(setupDict["contextWindowCompression"])
+        XCTAssertNotNil(setupDict["sessionResumption"])
+
+        let resumption = setupDict["sessionResumption"] as! [String: Any]
+        XCTAssertEqual(resumption["handle"] as? String, "resume-handle")
+    }
+
     func testSetupCompleteDecodes() throws {
         let json = """
         {

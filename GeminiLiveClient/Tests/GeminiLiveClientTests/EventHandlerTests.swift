@@ -137,6 +137,22 @@ final class EventHandlerTests: XCTestCase {
         XCTAssertEqual(events.count, 3) // audio + transcription + turn_complete
     }
 
+    func testParsesSessionResumptionUpdate() {
+        let json = """
+        { "sessionResumptionUpdate": { "newHandle": "abc-123-def", "resumable": true } }
+        """
+
+        let events = handler.parse(json)
+        XCTAssertEqual(events.count, 1)
+
+        if case .sessionResumptionUpdate(let handle, let resumable) = events[0] {
+            XCTAssertEqual(handle, "abc-123-def")
+            XCTAssertEqual(resumable, true)
+        } else {
+            XCTFail("Expected sessionResumptionUpdate event")
+        }
+    }
+
     func testInvalidJsonReturnsError() {
         let events = handler.parse("not valid json {{{")
         XCTAssertEqual(events.count, 1)

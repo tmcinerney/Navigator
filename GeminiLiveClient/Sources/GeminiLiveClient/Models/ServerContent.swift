@@ -58,6 +58,7 @@ public struct GoAwayData: Codable, Sendable {
 }
 
 public struct SessionResumptionData: Codable, Sendable {
+    public let newHandle: String?
     public let resumable: Bool?
 }
 

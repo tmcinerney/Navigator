@@ -90,10 +90,10 @@ public actor WebSocketTransport {
         guard let jsonString = String(data: data, encoding: .utf8) else {
             throw GeminiLiveError.connectionFailed("Failed to encode message")
         }
+        // AIDEV-NOTE: Only log small messages (setup, config). Audio/video chunks
+        // are logged at milestones by AppCoordinator's send loop instead.
         if data.count < 500 {
             print("[WebSocket] Sending: \(jsonString.prefix(200))")
-        } else {
-            print("[WebSocket] Sending \(data.count) bytes")
         }
         try await webSocketTask?.send(.string(jsonString))
     }
@@ -126,11 +126,9 @@ public actor WebSocketTransport {
                     let message = try await task.receive()
                     switch message {
                     case .string(let text):
-                        print("[WebSocket] Received: \(text.prefix(200))")
                         msgCont.yield(.success(text))
                     case .data(let data):
                         if let text = String(data: data, encoding: .utf8) {
-                            print("[WebSocket] Received data: \(text.prefix(200))")
                             msgCont.yield(.success(text))
                         }
                     @unknown default:

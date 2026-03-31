@@ -18,6 +18,10 @@ public struct SetupConfig: Codable, Sendable {
     public let realtimeInputConfig: RealtimeInputConfig?
     public let inputAudioTranscription: TranscriptionConfig?
     public let outputAudioTranscription: TranscriptionConfig?
+    public let contextWindowCompression: ContextWindowCompressionConfig?
+    // AIDEV-NOTE: sessionResumption is sent on reconnect to resume a previous session.
+    // The handle comes from sessionResumptionUpdate events received during the session.
+    public let sessionResumption: SessionResumptionConfig?
 
     public init(
         model: String,
@@ -25,7 +29,9 @@ public struct SetupConfig: Codable, Sendable {
         systemInstruction: ContentMessage? = nil,
         realtimeInputConfig: RealtimeInputConfig? = nil,
         inputAudioTranscription: TranscriptionConfig? = nil,
-        outputAudioTranscription: TranscriptionConfig? = nil
+        outputAudioTranscription: TranscriptionConfig? = nil,
+        contextWindowCompression: ContextWindowCompressionConfig? = nil,
+        sessionResumption: SessionResumptionConfig? = nil
     ) {
         self.model = model
         self.generationConfig = generationConfig
@@ -33,6 +39,8 @@ public struct SetupConfig: Codable, Sendable {
         self.realtimeInputConfig = realtimeInputConfig
         self.inputAudioTranscription = inputAudioTranscription
         self.outputAudioTranscription = outputAudioTranscription
+        self.contextWindowCompression = contextWindowCompression
+        self.sessionResumption = sessionResumption
     }
 
     // AIDEV-NOTE: No CodingKeys needed — Gemini API uses camelCase which matches Swift property names
@@ -113,4 +121,37 @@ public struct TranscriptionConfig: Codable, Sendable {
     // AIDEV-NOTE: This must remain an empty struct. The Gemini API rejects the connection
     // if unexpected fields are present. Language is controlled via system instructions.
     public init() {}
+}
+
+// MARK: - Context Window Compression
+
+/// Configures automatic context pruning when the token window fills up.
+/// Without this, audio-only sessions hit the 128k token limit at ~15 minutes.
+public struct ContextWindowCompressionConfig: Codable, Sendable {
+    public let triggerTokens: Int
+    public let slidingWindow: SlidingWindow
+
+    public init(triggerTokens: Int, slidingWindow: SlidingWindow) {
+        self.triggerTokens = triggerTokens
+        self.slidingWindow = slidingWindow
+    }
+}
+
+public struct SlidingWindow: Codable, Sendable {
+    public let targetTokens: Int
+
+    public init(targetTokens: Int) {
+        self.targetTokens = targetTokens
+    }
+}
+
+// MARK: - Session Resumption
+
+/// Sent in the setup message to resume a previous session after reconnection.
+public struct SessionResumptionConfig: Codable, Sendable {
+    public let handle: String
+
+    public init(handle: String) {
+        self.handle = handle
+    }
 }

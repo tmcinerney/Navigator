@@ -4,7 +4,7 @@ import Foundation
 /// and track session timing for rotation.
 public actor SessionManager {
 
-    private let transport: WebSocketTransport
+    private var transport: WebSocketTransport
     private let eventHandler: EventHandler
     private var sessionStartTime: Date?
     private var isVideoActive: Bool = false
@@ -14,6 +14,14 @@ public actor SessionManager {
     // permanently kills the stream — reusing it on retry would silently drop all events.
     private var eventStream: AsyncStream<GeminiEvent>
     private var eventContinuation: AsyncStream<GeminiEvent>.Continuation
+
+    // AIDEV-NOTE: Session resumption state. The server sends sessionResumptionUpdate events
+    // with rolling handles throughout the session. We store the latest one so we can
+    // reconnect seamlessly when goAway fires.
+    public private(set) var latestResumptionHandle: String?
+    private var storedApiKey: String?
+    private var storedModel: String?
+    private var storedSetupConfig: SetupConfig?
 
     /// Stream of parsed events from the Gemini Live session.
     public var events: AsyncStream<GeminiEvent> { eventStream }
@@ -49,31 +57,42 @@ public actor SessionManager {
         self.eventStream = AsyncStream { cont = $0 }
         self.eventContinuation = cont
 
+        // Store connection params for reconnection
+        self.storedApiKey = apiKey
+        self.storedModel = model
+
         try await transport.connect(apiKey: apiKey, model: model)
 
-        // Send setup message
-        let setup = SetupMessage(
-            setup: SetupConfig(
-                model: "models/\(model)",
-                generationConfig: GenerationConfig(
-                    responseModalities: ["AUDIO"],
-                    speechConfig: SpeechConfig(
-                        voiceConfig: VoiceConfig(
-                            prebuiltVoiceConfig: PrebuiltVoiceConfig(voiceName: voiceName)
-                        )
+        // Build setup config — includes compression to prevent context overflow at ~15min
+        // AIDEV-NOTE: triggerTokens=100000 / targetTokens=50000 means the server prunes
+        // oldest turns when hitting ~100k tokens, sliding down to ~50k. This preserves
+        // system instructions and recent conversation while allowing unlimited session length.
+        let config = SetupConfig(
+            model: "models/\(model)",
+            generationConfig: GenerationConfig(
+                responseModalities: ["AUDIO"],
+                speechConfig: SpeechConfig(
+                    voiceConfig: VoiceConfig(
+                        prebuiltVoiceConfig: PrebuiltVoiceConfig(voiceName: voiceName)
                     )
-                ),
-                systemInstruction: ContentMessage(
-                    parts: [ContentPart(text: systemInstruction)]
-                ),
-                // AIDEV-NOTE: No realtimeInputConfig override. Gemini 3.1 defaults to
-                // turnCoverage=TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO which works best.
-                // Previously overriding to TURN_INCLUDES_ONLY_ACTIVITY caused issues.
-                inputAudioTranscription: TranscriptionConfig(),
-                outputAudioTranscription: TranscriptionConfig()
+                )
+            ),
+            systemInstruction: ContentMessage(
+                parts: [ContentPart(text: systemInstruction)]
+            ),
+            // AIDEV-NOTE: No realtimeInputConfig override. Gemini 3.1 defaults to
+            // turnCoverage=TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO which works best.
+            // Previously overriding to TURN_INCLUDES_ONLY_ACTIVITY caused issues.
+            inputAudioTranscription: TranscriptionConfig(),
+            outputAudioTranscription: TranscriptionConfig(),
+            contextWindowCompression: ContextWindowCompressionConfig(
+                triggerTokens: 100_000,
+                slidingWindow: SlidingWindow(targetTokens: 50_000)
             )
         )
+        self.storedSetupConfig = config
 
+        let setup = SetupMessage(setup: config)
         print("[SessionManager] Sending setup message...")
         try await transport.send(setup)
         print("[SessionManager] Setup sent, starting message processing")
@@ -116,11 +135,72 @@ public actor SessionManager {
         }
     }
 
+    /// Update the stored resumption handle (called by AppCoordinator on receiving the event).
+    private var handleUpdateCount = 0
+    public func storeResumptionHandle(_ handle: String) {
+        self.latestResumptionHandle = handle
+        handleUpdateCount += 1
+        // AIDEV-NOTE: Handles arrive every few seconds — only log first and every 30th
+        if handleUpdateCount == 1 || handleUpdateCount % 30 == 0 {
+            print("[SessionManager] Resumption handle #\(handleUpdateCount): \(handle.prefix(12))...")
+        }
+    }
+
+    /// Reconnect using a stored resumption handle. Creates a new WebSocket and sends
+    /// setup with the session resumption config so the server restores context.
+    /// Returns a new event stream that the caller should iterate.
+    public func reconnect() async throws {
+        guard let apiKey = storedApiKey,
+              let model = storedModel,
+              let baseConfig = storedSetupConfig,
+              let handle = latestResumptionHandle else {
+            throw GeminiLiveError.connectionFailed("Missing reconnection state (no API key, config, or resumption handle)")
+        }
+
+        print("[SessionManager] Reconnecting with resumption handle: \(handle.prefix(12))...")
+
+        // Tear down old transport
+        await transport.disconnect()
+
+        // Create fresh transport and event stream
+        self.transport = WebSocketTransport()
+
+        var cont: AsyncStream<GeminiEvent>.Continuation!
+        self.eventStream = AsyncStream { cont = $0 }
+        self.eventContinuation = cont
+
+        try await transport.connect(apiKey: apiKey, model: model)
+
+        // Rebuild setup with resumption handle — reuses same model/voice/system config
+        let resumeConfig = SetupConfig(
+            model: baseConfig.model,
+            generationConfig: baseConfig.generationConfig,
+            systemInstruction: baseConfig.systemInstruction,
+            realtimeInputConfig: baseConfig.realtimeInputConfig,
+            inputAudioTranscription: baseConfig.inputAudioTranscription,
+            outputAudioTranscription: baseConfig.outputAudioTranscription,
+            contextWindowCompression: baseConfig.contextWindowCompression,
+            sessionResumption: SessionResumptionConfig(handle: handle)
+        )
+
+        let setup = SetupMessage(setup: resumeConfig)
+        try await transport.send(setup)
+        print("[SessionManager] Reconnect setup sent with resumption handle")
+        sessionStartTime = Date()
+
+        // Start processing on the new transport
+        startMessageProcessing()
+    }
+
     /// Stop the current session.
     public func stop() async {
         await transport.disconnect()
         sessionStartTime = nil
         isVideoActive = false
+        latestResumptionHandle = nil
+        storedApiKey = nil
+        storedModel = nil
+        storedSetupConfig = nil
     }
 
     // MARK: - Private
@@ -136,7 +216,6 @@ public actor SessionManager {
                 switch result {
                 case .success(let jsonString):
                     let events = self.eventHandler.parse(jsonString)
-                    print("[SessionManager] Parsed \(events.count) event(s) from message")
                     for event in events {
                         eventCont.yield(event)
                     }

@@ -9,6 +9,7 @@ public enum GeminiEvent: Sendable {
     case interrupted
     case setupComplete
     case goAway(String?)
+    case sessionResumptionUpdate(handle: String?, resumable: Bool?)
     case error(GeminiLiveError)
 }
 

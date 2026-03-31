@@ -33,6 +33,14 @@ public struct EventHandler: Sendable {
             events.append(.goAway(goAway.timeLeft))
         }
 
+        // Session resumption update (rolling handle for reconnection)
+        if let resumption = response.sessionResumptionUpdate {
+            events.append(.sessionResumptionUpdate(
+                handle: resumption.newHandle,
+                resumable: resumption.resumable
+            ))
+        }
+
         // Server content
         if let content = response.serverContent {
             // Audio output
