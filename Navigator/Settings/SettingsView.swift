@@ -440,16 +440,16 @@ struct PersonalityTab: View {
             Section {
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $systemInstruction)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.body)
                         .scrollContentBackground(.hidden)
                         .frame(minHeight: 100)
 
                     if systemInstruction.isEmpty {
                         Text(coordinator.defaultPersona)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.body)
                             .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 8)
+                            .padding(.top, 1)
+                            .padding(.leading, 5)
                             .allowsHitTesting(false)
                     }
                 }

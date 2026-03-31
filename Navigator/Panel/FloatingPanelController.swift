@@ -37,7 +37,7 @@ class FloatingPanelController: NSPanel {
 
         // Vibrancy background
         let visualEffect = NSVisualEffectView()
-        visualEffect.material = .hudWindow
+        visualEffect.material = .popover
         visualEffect.blendingMode = .behindWindow
         visualEffect.state = .active
         visualEffect.translatesAutoresizingMaskIntoConstraints = false

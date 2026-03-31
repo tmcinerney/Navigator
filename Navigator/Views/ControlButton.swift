@@ -35,12 +35,12 @@ struct ControlButton: View {
     private var foregroundColor: some ShapeStyle {
         if !isEnabled { return AnyShapeStyle(.tertiary) }
         if isActive { return AnyShapeStyle(activeColor) }
-        return AnyShapeStyle(.secondary)
+        return AnyShapeStyle(.primary.opacity(0.55))
     }
 
     private var backgroundColor: some ShapeStyle {
         if !isEnabled { return AnyShapeStyle(.primary.opacity(0.04)) }
         if isActive { return AnyShapeStyle(activeColor.opacity(0.15)) }
-        return AnyShapeStyle(.primary.opacity(0.08))
+        return AnyShapeStyle(.primary.opacity(0.12))
     }
 }

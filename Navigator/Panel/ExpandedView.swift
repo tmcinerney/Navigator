@@ -138,7 +138,7 @@ struct ExpandedView: View {
             // Play / Pause — primary button, always on the right
             ControlButton(
                 systemName: primaryButtonIcon,
-                isActive: coordinator.sessionState == .paused,
+                isActive: true,
                 activeColor: primaryButtonColor,
                 tooltip: primaryButtonTooltip,
                 action: {
@@ -203,7 +203,7 @@ struct ExpandedView: View {
 
     private var statusLabelColor: Color {
         switch coordinator.sessionState {
-        case .disconnected: return .gray
+        case .disconnected: return .secondary
         case .connecting: return .yellow
         case .connected: return .green
         case .paused: return .blue
