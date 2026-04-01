@@ -360,18 +360,18 @@ final class AppCoordinator {
         }
     }
 
-    /// Send the latest screen frame to Gemini (on-demand).
+    /// Send a fresh screen frame + text context to Gemini (on-demand).
     /// Called when the user says "look at my screen" or presses the screen share send button.
-    /// AIDEV-NOTE: Sends both the video frame AND OCR-extracted text via realtimeInput.
-    /// The video gives spatial/layout context; the OCR text gives accurate text content.
-    /// Both use realtimeInput (not clientContent, which disconnects on 3.1+).
+    /// AIDEV-NOTE: Uses captureFreshFrame() for a live screenshot (SCStream latestFrame
+    /// may be stale for display capture). Sends both video AND OCR/AX text — the text
+    /// WILL trigger a model response, which is expected since the user explicitly asked.
     func sendScreenFrame() async {
-        guard let frame = screenCapture.grabFrame() else {
-            print("[Navi] No screen frame available to send")
-            return
-        }
         guard let manager = sessionManager else {
             print("[Navi] No active session — cannot send frame")
+            return
+        }
+        guard let (frame, cgImage) = await screenCapture.captureFreshFrame() else {
+            print("[Navi] No screen frame available to send")
             return
         }
 
@@ -379,11 +379,7 @@ final class AppCoordinator {
             try await manager.sendVideo(frame)
             let sizeKB = frame.count / 1024
             print("[Navi] Sent screen frame: \(sizeKB)KB JPEG")
-
-            // Run OCR and send extracted text alongside the image
-            if let cgImage = screenCapture.latestCGImage {
-                await sendScreenContext(for: cgImage, via: manager)
-            }
+            await sendScreenContext(for: cgImage, via: manager)
         } catch {
             print("[Navi] Error sending screen frame: \(error)")
         }
