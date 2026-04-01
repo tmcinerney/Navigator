@@ -80,9 +80,14 @@ public actor SessionManager {
             systemInstruction: ContentMessage(
                 parts: [ContentPart(text: systemInstruction)]
             ),
-            // AIDEV-NOTE: No realtimeInputConfig override. Gemini 3.1 defaults to
-            // turnCoverage=TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO which works best.
-            // Previously overriding to TURN_INCLUDES_ONLY_ACTIVITY caused issues.
+            // AIDEV-NOTE: TURN_INCLUDES_ONLY_ACTIVITY means video frames update the model's
+            // visual context silently without triggering a response. The model only responds
+            // when it detects audio activity (user speaking). Without this, the default
+            // TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO causes the model to respond to
+            // every video frame, creating a loop of unwanted "anything else?" prompts.
+            realtimeInputConfig: RealtimeInputConfig(
+                turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY"
+            ),
             inputAudioTranscription: TranscriptionConfig(),
             outputAudioTranscription: TranscriptionConfig(),
             contextWindowCompression: ContextWindowCompressionConfig(
@@ -186,6 +191,9 @@ public actor SessionManager {
         let setup = SetupMessage(setup: resumeConfig)
         try await transport.send(setup)
         print("[SessionManager] Reconnect setup sent with resumption handle")
+        // AIDEV-NOTE: Invalidate handle after use — Gemini handles are single-use.
+        // A new handle will arrive via sessionResumptionUpdate if the server accepts the resume.
+        latestResumptionHandle = nil
         sessionStartTime = Date()
 
         // Start processing on the new transport

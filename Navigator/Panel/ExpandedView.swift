@@ -110,14 +110,15 @@ struct ExpandedView: View {
                     )
                 }
 
-                // Screen share
+                // Screen share — requires active session to start, always allows stop
                 ControlButton(
                     systemName: "display",
                     isActive: coordinator.screenCapture.isCapturing,
                     activeColor: .green,
                     tooltip: coordinator.screenCapture.isCapturing
                         ? "Stop sharing: \(coordinator.screenCapture.shareDescription)"
-                        : "Share screen",
+                        : isSessionActive ? "Share screen" : "Start a session first",
+                    isEnabled: isSessionActive || coordinator.screenCapture.isCapturing,
                     action: {
                         Task { await coordinator.toggleScreenShare() }
                     }

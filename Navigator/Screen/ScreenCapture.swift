@@ -80,8 +80,9 @@ final class ScreenCapture: NSObject {
         let picker = SCContentSharingPicker.shared
         picker.isActive = true
 
-        // Configure picker: allow single window or display, exclude our own app
+        // Configure picker: allow single window or full display, exclude our own app
         var config = SCContentSharingPickerConfiguration()
+        config.allowedPickerModes = [.singleWindow, .singleDisplay]
         config.excludedBundleIDs = [Bundle.main.bundleIdentifier].compactMap { $0 }
         picker.defaultConfiguration = config
 
@@ -131,6 +132,43 @@ final class ScreenCapture: NSObject {
     /// Get the latest frame as JPEG data. Returns nil if no frame captured yet.
     func grabFrame() -> Data? {
         return latestFrame
+    }
+
+    /// Take a fresh screenshot using SCScreenshotManager with the existing content filter.
+    /// AIDEV-NOTE: Bypasses SCStream entirely — takes a one-shot screenshot. This is the
+    /// fallback for display capture mode where SCStream callbacks stop after the first frame.
+    /// Updates latestFrame/latestCGImage as a side effect.
+    func captureFreshFrame() async -> (Data, CGImage)? {
+        guard let filter = contentFilter else { return nil }
+
+        let config = SCStreamConfiguration()
+        config.width = captureWidth
+        // Use the same aspect ratio as the current capture
+        let rect = filter.contentRect
+        let aspectRatio = (rect.width > 0 && rect.height > 0) ? rect.height / rect.width : 9.0 / 16.0
+        config.height = max(Int(CGFloat(captureWidth) * aspectRatio), 1)
+
+        do {
+            let cgImage = try await SCScreenshotManager.captureImage(
+                contentFilter: filter,
+                configuration: config
+            )
+
+            let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+            guard let jpegData = bitmapRep.representation(
+                using: .jpeg,
+                properties: [.compressionFactor: jpegQuality]
+            ) else { return nil }
+
+            // Update stored frame so OCR can use the fresh image
+            latestFrame = jpegData
+            latestCGImage = cgImage
+
+            return (jpegData, cgImage)
+        } catch {
+            print("[ScreenCapture] Fresh capture failed: \(error)")
+            return nil
+        }
     }
 
     // MARK: - Private
@@ -275,6 +313,8 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
     // Change detection state — throttle only, detection uses dirtyRects
     private var lastSendTime: CFAbsoluteTime = 0
     private var isFirstFrame = true
+    private var frameCount = 0
+    private var lastLogTime: CFAbsoluteTime = 0
 
     init(onFrame: @escaping (Data, CGImage) -> Void, onSignificantChange: ((Data, CGImage) -> Void)? = nil) {
         self.onFrame = onFrame
@@ -284,25 +324,29 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
 
-        // AIDEV-NOTE: Check frame status and dirtyRects from SCStreamFrameInfo before
-        // doing any expensive image conversion. Non-complete frames are dropped.
-        // Empty dirtyRects = frame is identical to previous — skip JPEG conversion.
-        // This is ScreenCaptureKit's native change detection — zero-cost, 100% accurate.
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let info = attachments.first else { return }
+        frameCount += 1
 
-        // Only process complete frames
-        if let statusRaw = info[.status] as? Int,
-           let status = SCFrameStatus(rawValue: statusRaw),
-           status != .complete {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let info = attachments.first else {
+            print("[ScreenCapture] Frame #\(frameCount): no attachments")
             return
         }
 
-        // AIDEV-NOTE: dirtyRects determines if the screen content actually changed.
-        // We ALWAYS convert and buffer the frame (for on-demand grabFrame), but only
-        // trigger auto-send when dirtyRects is non-empty. Previously we skipped the
-        // entire frame on empty dirtyRects, which caused latestFrame/latestCGImage to
-        // go stale — on-demand sends would re-send old screenshots.
+        // Check frame status — log non-complete frames instead of silently dropping
+        if let statusRaw = info[.status] as? Int,
+           let status = SCFrameStatus(rawValue: statusRaw) {
+            if status != .complete {
+                // AIDEV-NOTE: Log non-complete frame status for diagnostics. Display captures
+                // may produce .idle or .blank frames that were previously silently dropped.
+                let now = CFAbsoluteTimeGetCurrent()
+                if now - lastLogTime >= 10 {
+                    print("[ScreenCapture] Frame #\(frameCount): status=\(statusRaw) (not complete), skipping")
+                    lastLogTime = now
+                }
+                return
+            }
+        }
+
         let hasChanges: Bool
         if let dirtyRects = info[.dirtyRects] as? [NSDictionary] {
             hasChanges = !dirtyRects.isEmpty
@@ -310,11 +354,17 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
             hasChanges = true // No dirtyRects key = assume changed
         }
 
-        guard let imageBuffer = sampleBuffer.imageBuffer else { return }
+        guard let imageBuffer = sampleBuffer.imageBuffer else {
+            print("[ScreenCapture] Frame #\(frameCount): no imageBuffer")
+            return
+        }
 
         let ciImage = CIImage(cvImageBuffer: imageBuffer)
         let context = CIContext()
-        guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return }
+        guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else {
+            print("[ScreenCapture] Frame #\(frameCount): failed to create CGImage")
+            return
+        }
 
         // Read JPEG quality from UserDefaults (can change between frames via settings)
         let quality = UserDefaults.standard.double(forKey: "jpegQuality")
@@ -327,6 +377,14 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
             properties: [.compressionFactor: jpegQuality]
         ) else { return }
 
+        // Periodic diagnostics — log every 10s so we know frames are arriving
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastLogTime >= 10 {
+            let sizeKB = jpegData.count / 1024
+            print("[ScreenCapture] Frame #\(frameCount): \(sizeKB)KB, changes=\(hasChanges), size=\(cgImage.width)x\(cgImage.height)")
+            lastLogTime = now
+        }
+
         // Always update the latest frame (for on-demand grabFrame())
         onFrame(jpegData, cgImage)
 
@@ -335,14 +393,17 @@ private class StreamOutputHandler: NSObject, SCStreamOutput {
             let mode = UserDefaults.standard.string(forKey: "screenShareMode") ?? "onDemand"
             guard mode == "auto" else { return }
 
-            let now = CFAbsoluteTimeGetCurrent()
             let interval = UserDefaults.standard.double(forKey: "autoSendInterval")
             let minInterval = interval > 0 ? interval : 5.0
+            let elapsed = now - lastSendTime
 
-            if isFirstFrame || now - lastSendTime >= minInterval {
+            if isFirstFrame || elapsed >= minInterval {
                 lastSendTime = now
                 isFirstFrame = false
+                print("[ScreenCapture] Change detected, triggering auto-send (elapsed: \(String(format: "%.1f", elapsed))s)")
                 onChange(jpegData, cgImage)
+            } else {
+                print("[ScreenCapture] Change detected but throttled (\(String(format: "%.1f", elapsed))s < \(String(format: "%.0f", minInterval))s)")
             }
         }
     }
