@@ -294,8 +294,6 @@ struct ScreenTab: View {
     @AppStorage("jpegQuality") private var jpegQuality = 0.8
     @AppStorage("screenShareMode") private var screenShareMode = "onDemand"
     @AppStorage("autoSendInterval") private var autoSendInterval = 5.0
-    @AppStorage("autoSendWaitsForTurn") private var autoSendWaitsForTurn = false
-
     private let resolutionPresets: [(label: String, width: Int, tokens: Int)] = [
         ("768\u{00D7}432 (Token-efficient)", 768, 258),
         ("1024\u{00D7}576 (Balanced)", 1024, 770),
@@ -326,25 +324,19 @@ struct ScreenTab: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("Screenshots sent automatically when screen content changes. Uses more tokens but gives continuous visual context.")
+                    Text("Periodic screenshots sent as silent visual context. The model only responds when you speak.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 if screenShareMode == "auto" {
                     HStack {
-                        Text("Min interval")
-                        Slider(value: $autoSendInterval, in: 3...30, step: 1)
+                        Text("Capture interval")
+                        Slider(value: $autoSendInterval, in: 2...30, step: 1)
                         Text("\(Int(autoSendInterval))s")
                             .font(.caption)
                             .frame(width: 30, alignment: .trailing)
                     }
-
-                    Toggle("Wait for model to finish speaking", isOn: $autoSendWaitsForTurn)
-
-                    Text("When enabled, auto-sent frames wait until the model finishes its current turn. On-demand sends (button or voice command) always send immediately.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 
