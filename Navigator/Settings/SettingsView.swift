@@ -294,37 +294,27 @@ struct ScreenTab: View {
     @AppStorage("jpegQuality") private var jpegQuality = 0.8
     @AppStorage("screenShareMode") private var screenShareMode = "onDemand"
     @AppStorage("autoSendInterval") private var autoSendInterval = 5.0
-    private let resolutionPresets: [(label: String, width: Int, tokens: Int)] = [
-        ("768\u{00D7}432 (Token-efficient)", 768, 258),
-        ("1024\u{00D7}576 (Balanced)", 1024, 770),
-        ("1280\u{00D7}720 (HD)", 1280, 1026),
-        ("1920\u{00D7}1080 (Full HD)", 1920, 1794),
+    private let resolutionPresets: [(label: String, width: Int)] = [
+        ("768\u{00D7}432 (Token-efficient)", 768),
+        ("1024\u{00D7}576 (Balanced)", 1024),
+        ("1280\u{00D7}720 (HD)", 1280),
+        ("1920\u{00D7}1080 (Full HD)", 1920),
     ]
-
-    private var currentTokensPerFrame: Int {
-        resolutionPresets.first { $0.width == captureWidth }?.tokens ?? 258
-    }
-
-    /// Estimated frames available in a 30-minute session (~68K tokens for images)
-    private var estimatedFrameBudget: Int {
-        guard currentTokensPerFrame > 0 else { return 0 }
-        return 68_000 / currentTokensPerFrame
-    }
 
     var body: some View {
         Form {
             Section("Video Frames") {
                 Picker("Mode", selection: $screenShareMode) {
                     Text("On-demand").tag("onDemand")
-                    Text("Auto (change detection)").tag("auto")
+                    Text("Auto (periodic)").tag("auto")
                 }
 
                 if screenShareMode == "onDemand" {
-                    Text("Screenshots sent only when you ask (voice command or button). Most token-efficient.")
+                    Text("Screenshots are sent when a recognized voice request asks Navi to look at the screen.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("Periodic screenshots sent as silent visual context. The model only responds when you speak.")
+                    Text("Screenshots are sent periodically while sharing is active. Previously sent images may remain in the conversation after sharing stops.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -343,13 +333,10 @@ struct ScreenTab: View {
             Section("Capture Quality") {
                 Picker("Resolution", selection: $captureWidth) {
                     ForEach(resolutionPresets, id: \.width) { preset in
-                        Text("\(preset.label) — ~\(preset.tokens) tokens").tag(preset.width)
+                        Text(preset.label).tag(preset.width)
                     }
                 }
 
-                Text("~\(currentTokensPerFrame) tokens/frame · ~\(estimatedFrameBudget) frames per 30-min session")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
 
                 HStack {
                     Text("JPEG quality")

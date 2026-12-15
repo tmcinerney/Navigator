@@ -15,8 +15,9 @@ import Synchronization
 nonisolated private final class AudioRingBuffer: @unchecked Sendable {
     private let buffer: UnsafeMutablePointer<Float32>
     private let capacity: Int
-    private let _head = Atomic<Int>(0)  // write position (main thread only writes)
-    private let _tail = Atomic<Int>(0)  // read position (audio thread only writes)
+    private let _head = Atomic<Int>(0)  // playback queue writes
+    private let _tail = Atomic<Int>(0)  // audio thread writes
+    private let pendingDiscard = Atomic<Int>(-1)
 
     init(capacity: Int) {
         self.capacity = capacity
@@ -30,21 +31,22 @@ nonisolated private final class AudioRingBuffer: @unchecked Sendable {
     }
 
     /// Write samples into the ring buffer. Returns number of frames actually written.
-    /// Called from main thread only (single producer).
+    /// Called from the playback queue only (single producer).
     @discardableResult
     func write(_ samples: UnsafePointer<Float32>, count: Int) -> Int {
         let h = _head.load(ordering: .relaxed)       // only writer reads head
         let t = _tail.load(ordering: .acquiring)      // acquire tail from reader
-        let freeSpace = capacity - 1 - ((h - t + capacity) % capacity)
+        let freeSpace = capacity - 1 - (h - t)
         let toWrite = min(count, freeSpace)
         if toWrite > 0 {
-            let firstChunk = min(toWrite, capacity - h)
-            memcpy(buffer.advanced(by: h), samples, firstChunk * MemoryLayout<Float32>.size)
+            let index = h % capacity
+            let firstChunk = min(toWrite, capacity - index)
+            memcpy(buffer.advanced(by: index), samples, firstChunk * MemoryLayout<Float32>.size)
             if toWrite > firstChunk {
                 memcpy(buffer, samples.advanced(by: firstChunk), (toWrite - firstChunk) * MemoryLayout<Float32>.size)
             }
             // Release: data writes must be visible before head update
-            _head.store((h + toWrite) % capacity, ordering: .releasing)
+            _head.store(h + toWrite, ordering: .releasing)
         }
         return toWrite
     }
@@ -54,7 +56,7 @@ nonisolated private final class AudioRingBuffer: @unchecked Sendable {
     func read(into ioData: UnsafeMutablePointer<AudioBufferList>, frameCount: Int) {
         let t = _tail.load(ordering: .relaxed)        // only reader reads tail
         let h = _head.load(ordering: .acquiring)      // acquire head from writer
-        let available = (h - t + capacity) % capacity
+        let available = h - t
         let toRead = min(frameCount, available)
 
         guard let outBuffer = ioData.pointee.mBuffers.mData?.assumingMemoryBound(to: Float32.self) else {
@@ -62,13 +64,14 @@ nonisolated private final class AudioRingBuffer: @unchecked Sendable {
         }
 
         if toRead > 0 {
-            let firstChunk = min(toRead, capacity - t)
-            memcpy(outBuffer, buffer.advanced(by: t), firstChunk * MemoryLayout<Float32>.size)
+            let index = t % capacity
+            let firstChunk = min(toRead, capacity - index)
+            memcpy(outBuffer, buffer.advanced(by: index), firstChunk * MemoryLayout<Float32>.size)
             if toRead > firstChunk {
                 memcpy(outBuffer.advanced(by: firstChunk), buffer, (toRead - firstChunk) * MemoryLayout<Float32>.size)
             }
             // Release: reads must complete before tail update
-            _tail.store((t + toRead) % capacity, ordering: .releasing)
+            _tail.store(t + toRead, ordering: .releasing)
         }
 
         // Fill remainder with silence
@@ -81,25 +84,50 @@ nonisolated private final class AudioRingBuffer: @unchecked Sendable {
     var availableFrames: Int {
         let h = _head.load(ordering: .acquiring)
         let t = _tail.load(ordering: .acquiring)
-        return (h - t + capacity) % capacity
+        return max(0, h - t)
     }
 
     /// Total capacity in frames.
     var totalCapacity: Int { capacity }
 
-    /// Reset to empty (barge-in flush). Called from main thread.
-    /// AIDEV-NOTE: Sets head=tail rather than zeroing both. This makes the buffer
-    /// appear empty without corrupting an in-progress read() on the audio thread.
-    /// Zeroing both indices would race with a concurrent read() that loaded stale
-    /// head/tail values before the reset — it could then store a stale tail, leaving
-    /// the indices inconsistent.
+    /// Request that the consumer discard all samples written so far.
+    /// Only the consumer may advance tail: it could otherwise still be reading
+    /// the discarded samples while the producer overwrites them.
     func reset() {
-        let t = _tail.load(ordering: .acquiring)
-        _head.store(t, ordering: .releasing)
+        pendingDiscard.store(_head.load(ordering: .relaxed), ordering: .releasing)
+    }
+
+    /// Apply a pending flush on the audio thread, including while the gate is closed.
+    func discardPending() {
+        let position = pendingDiscard.exchange(-1, ordering: .acquiringAndReleasing)
+        if position >= 0 {
+            let tail = _tail.load(ordering: .relaxed)
+            if position > tail {
+                _tail.store(position, ordering: .releasing)
+            }
+        }
     }
 }
 
 // MARK: - Voice Processor IO (audio-thread-accessible state)
+
+/// A processing slot remains owned by the queue until its chunk has been copied.
+nonisolated private final class InputProcessingBuffer: @unchecked Sendable {
+    let samples: UnsafeMutablePointer<Float32>
+    let busy = Atomic<Bool>(false)
+    private let capacity: Int
+
+    init(capacity: Int) {
+        self.capacity = capacity
+        samples = .allocate(capacity: capacity)
+        samples.initialize(repeating: 0, count: capacity)
+    }
+
+    deinit {
+        samples.deinitialize(count: capacity)
+        samples.deallocate()
+    }
+}
 
 /// Holds state accessed from the real-time audio thread via C render callbacks.
 /// AIDEV-NOTE: Separated from VoiceProcessor (@MainActor) to avoid actor isolation
@@ -111,13 +139,10 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
     var inputWritePos: Int = 0
     let inputChunkFrames: Int  // ~100ms at VPIO sample rate
 
-    // AIDEV-NOTE: Pool of 3 processing buffers to fix the double-buffer race condition.
-    // The audio thread writes to buffer[nextProcessingBuffer], then advances the index.
-    // The processing queue works on a different buffer. With 3 buffers and a serial queue,
-    // there's always at least one free buffer even if processing is slow.
+    // The callback claims a slot until the processing queue releases it.
+    // If processing falls behind, drop the chunk rather than overwrite a busy slot.
     static let processingBufferCount = 3
-    let processingBuffers: [UnsafeMutablePointer<Float32>]
-    let nextProcessingBuffer = Atomic<Int>(0)
+    let processingBuffers: [InputProcessingBuffer]
 
     let processingQueue: DispatchQueue
     var chunkContinuation: AsyncStream<Data>.Continuation?
@@ -159,7 +184,8 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
     /// Weak back-reference for dispatching level updates to MainActor.
     weak var owner: VoiceProcessor?
 
-    init(ringBufferCapacity: Int = 88200, inputChunkFrames: Int = 4410) {
+    init(ringBufferCapacity: Int = 88200, inputChunkFrames: Int = 4410,
+         conversionBufferCapacity: Int = 4410) {
         self.ringBuffer = AudioRingBuffer(capacity: ringBufferCapacity)
         self.inputChunkFrames = inputChunkFrames
 
@@ -167,14 +193,9 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
         self.inputAccumulator = .allocate(capacity: inputChunkFrames)
         self.inputAccumulator.initialize(repeating: 0, count: inputChunkFrames)
 
-        // Pre-allocate processing buffer pool
-        var buffers: [UnsafeMutablePointer<Float32>] = []
-        for _ in 0..<Self.processingBufferCount {
-            let buf: UnsafeMutablePointer<Float32> = .allocate(capacity: inputChunkFrames)
-            buf.initialize(repeating: 0, count: inputChunkFrames)
-            buffers.append(buf)
+        self.processingBuffers = (0..<Self.processingBufferCount).map { _ in
+            InputProcessingBuffer(capacity: inputChunkFrames)
         }
-        self.processingBuffers = buffers
 
         // Pre-allocate render buffer for AudioUnitRender
         // Sized for the max frames per callback (~512-1024 typical)
@@ -193,14 +214,12 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
             )
         )
 
-        // Pre-allocate conversion scratch buffers for processInputChunk
-        // Max resampled frames: inputChunkFrames * (16000 / sampleRate) + 1
-        // Use inputChunkFrames as upper bound (ratio < 1 for downsampling)
-        self.conversionBufferCapacity = inputChunkFrames
-        self.int16ConversionBuffer = .allocate(capacity: inputChunkFrames)
-        self.int16ConversionBuffer.initialize(repeating: 0, count: inputChunkFrames)
-        self.floatConversionBuffer = .allocate(capacity: inputChunkFrames)
-        self.floatConversionBuffer.initialize(repeating: 0, count: inputChunkFrames)
+        // Include the converter's extra output frame, including when upsampling.
+        self.conversionBufferCapacity = conversionBufferCapacity
+        self.int16ConversionBuffer = .allocate(capacity: conversionBufferCapacity)
+        self.int16ConversionBuffer.initialize(repeating: 0, count: conversionBufferCapacity)
+        self.floatConversionBuffer = .allocate(capacity: conversionBufferCapacity)
+        self.floatConversionBuffer.initialize(repeating: 0, count: conversionBufferCapacity)
 
         self.processingQueue = DispatchQueue(label: "com.navigator.voiceprocessor.processing",
                                               qos: .userInteractive)
@@ -209,10 +228,6 @@ nonisolated private final class VoiceProcessorIO: @unchecked Sendable {
     deinit {
         inputAccumulator.deinitialize(count: inputChunkFrames)
         inputAccumulator.deallocate()
-        for buf in processingBuffers {
-            buf.deinitialize(count: inputChunkFrames)
-            buf.deallocate()
-        }
         renderBuffer.deinitialize(count: renderBufferFrameCapacity)
         renderBuffer.deallocate()
         renderBufferList.deallocate()
@@ -332,7 +347,24 @@ final class VoiceProcessor {
         var unit: AudioUnit?
         var status = AudioComponentInstanceNew(component, &unit)
         guard status == noErr, let unit else {
+            if let unit { AudioComponentInstanceDispose(unit) }
             throw VoiceProcessorError.audioUnitCreationFailed(status)
+        }
+
+        var initialized = false
+        var startAttempted = false
+        var started = false
+        var cleanupIO: VoiceProcessorIO?
+        defer {
+            if !started {
+                if startAttempted { AudioOutputUnitStop(unit) }
+                if initialized { AudioUnitUninitialize(unit) }
+                AudioComponentInstanceDispose(unit)
+                cleanupIO?.processingQueue.sync {}
+                cleanupIO?.chunkContinuation?.finish()
+                cleanupIO?.chunkContinuation = nil
+                cleanupIO?.audioUnit = nil
+            }
         }
 
         // Enable input on bus 1
@@ -348,7 +380,6 @@ final class VoiceProcessor {
         // AIDEV-NOTE: On macOS, VPIO may return -10865 (kAudioUnitErr_PropertyNotWritable)
         // for EnableIO because both I/O buses are always enabled. This is expected — not an error.
         if status != noErr && status != -10865 {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.propertySetFailed("EnableIO", status)
         }
 
@@ -370,21 +401,21 @@ final class VoiceProcessor {
         guard let vpioFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                            sampleRate: sampleRate, channels: 1,
                                            interleaved: false) else {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.converterCreationFailed
         }
-        self.vpioFormat = vpioFmt
 
         // Create VoiceProcessorIO with buffer sizes matched to actual sample rate
-        let chunkFrames = Int(sampleRate * 0.1)   // 100ms
+        let chunkFrames = max(1, Int(sampleRate * 0.1))   // 100ms
         // AIDEV-NOTE: 60 seconds accommodates any Gemini response arriving faster than
         // real-time (~2-3x). At 48kHz Float32 this is ~11.5MB — trivial for desktop.
         // Gemini Live responses are typically <20s but we size generously to avoid the
         // ring buffer overflow that caused "speeding up / overlapping" audio artifacts.
         let ringCapacity = Int(sampleRate * 60)    // 60 seconds
-        let io = VoiceProcessorIO(ringBufferCapacity: ringCapacity, inputChunkFrames: chunkFrames)
+        let dstFrameCount = AVAudioFrameCount(Double(chunkFrames) * 16000.0 / sampleRate) + 1
+        let io = VoiceProcessorIO(ringBufferCapacity: ringCapacity, inputChunkFrames: chunkFrames,
+                                  conversionBufferCapacity: Int(dstFrameCount))
+        cleanupIO = io
         let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(10))
-        self.audioChunks = stream
         io.chunkContinuation = continuation
         io.owner = self
         io.sampleRate = sampleRate
@@ -392,27 +423,29 @@ final class VoiceProcessor {
 
         // Create input converter: hardware Hz Float32 → 16kHz Float32
         guard let inputConverter = AVAudioConverter(from: vpioFmt, to: captureTargetFormat) else {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.converterCreationFailed
         }
         io.inputConverter = inputConverter
 
         // Pre-allocate reusable buffers for processInputChunk (runs on processingQueue)
-        let dstFrameCount = AVAudioFrameCount(Double(chunkFrames) * 16000.0 / sampleRate) + 1
-        io.inputSrcBuffer = AVAudioPCMBuffer(pcmFormat: vpioFmt, frameCapacity: AVAudioFrameCount(chunkFrames))
-        io.inputDstBuffer = AVAudioPCMBuffer(pcmFormat: captureTargetFormat, frameCapacity: dstFrameCount)
+        guard let inputSrcBuffer = AVAudioPCMBuffer(pcmFormat: vpioFmt, frameCapacity: AVAudioFrameCount(chunkFrames)),
+              let inputDstBuffer = AVAudioPCMBuffer(pcmFormat: captureTargetFormat, frameCapacity: dstFrameCount) else {
+            throw VoiceProcessorError.converterCreationFailed
+        }
+        io.inputSrcBuffer = inputSrcBuffer
+        io.inputDstBuffer = inputDstBuffer
 
         // Create output converter: 24kHz Int16 → hardware Hz Float32
         guard let outputConv = AVAudioConverter(from: geminiFormat, to: vpioFmt) else {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.converterCreationFailed
         }
-        self.outputConverter = outputConv
 
         // Pre-allocate reusable buffers for schedule() — 1-second capacity handles any chunk size
-        self.scheduleSrcBuffer = AVAudioPCMBuffer(pcmFormat: geminiFormat, frameCapacity: 24000)
         let maxDstFrames = AVAudioFrameCount(sampleRate / geminiFormat.sampleRate * 24000) + 1
-        self.scheduleDstBuffer = AVAudioPCMBuffer(pcmFormat: vpioFmt, frameCapacity: maxDstFrames)
+        guard let scheduleSrcBuffer = AVAudioPCMBuffer(pcmFormat: geminiFormat, frameCapacity: 24000),
+              let scheduleDstBuffer = AVAudioPCMBuffer(pcmFormat: vpioFmt, frameCapacity: maxDstFrames) else {
+            throw VoiceProcessorError.converterCreationFailed
+        }
 
         // AIDEV-NOTE: Derive ASBD directly from vpioFmt to ensure perfect consistency
         // between the AVAudioFormat used for converters and what's set on the VPIO buses.
@@ -425,7 +458,6 @@ final class VoiceProcessor {
         status = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat,
                                       kAudioUnitScope_Output, 1, &asbd, asbdSize)
         if status != noErr {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.propertySetFailed("StreamFormat bus 1 output", status)
         }
 
@@ -433,7 +465,6 @@ final class VoiceProcessor {
         status = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat,
                                       kAudioUnitScope_Input, 0, &asbd, asbdSize)
         if status != noErr {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.propertySetFailed("StreamFormat bus 0 input", status)
         }
 
@@ -446,7 +477,6 @@ final class VoiceProcessor {
 
         // Store AudioUnit reference for input callback's AudioUnitRender call
         io.audioUnit = unit
-        self.io = io
 
         // Set input callback (bus 1) — called when mic data is available
         let ioPtr = Unmanaged.passUnretained(io).toOpaque()
@@ -459,7 +489,6 @@ final class VoiceProcessor {
                                       &inputCallbackStruct,
                                       UInt32(MemoryLayout<AURenderCallbackStruct>.size))
         if status != noErr {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.propertySetFailed("InputCallback", status)
         }
 
@@ -473,24 +502,29 @@ final class VoiceProcessor {
                                       &renderCallbackStruct,
                                       UInt32(MemoryLayout<AURenderCallbackStruct>.size))
         if status != noErr {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.propertySetFailed("RenderCallback", status)
         }
 
         // Initialize
         status = AudioUnitInitialize(unit)
         if status != noErr {
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.initializationFailed(status)
         }
+        initialized = true
 
         // Start
+        startAttempted = true
         status = AudioOutputUnitStart(unit)
         if status != noErr {
-            AudioUnitUninitialize(unit)
-            AudioComponentInstanceDispose(unit)
             throw VoiceProcessorError.startFailed(status)
         }
+        started = true
+        self.io = io
+        self.audioChunks = stream
+        self.vpioFormat = vpioFmt
+        self.outputConverter = outputConv
+        self.scheduleSrcBuffer = scheduleSrcBuffer
+        self.scheduleDstBuffer = scheduleDstBuffer
 
         self.audioUnit = unit
         isRunning = true
@@ -506,6 +540,8 @@ final class VoiceProcessor {
         audioUnit = nil
         // Drain pending playback conversions before releasing shared resources
         playbackQueue.sync {}
+        // Stop has quiesced callbacks; drain their work before mutating shared state.
+        io?.processingQueue.sync {}
         io?.chunkContinuation?.finish()
         io?.chunkContinuation = nil
         io?.audioUnit = nil
@@ -703,19 +739,17 @@ nonisolated private func inputCallback(
 
         // When chunk is full, dispatch for processing via buffer pool
         if io.inputWritePos >= io.inputChunkFrames {
-            let bufIdx = io.nextProcessingBuffer.load(ordering: .relaxed)
-            let procBuf = io.processingBuffers[bufIdx]
-            io.nextProcessingBuffer.store((bufIdx + 1) % VoiceProcessorIO.processingBufferCount, ordering: .relaxed)
-
-            memcpy(procBuf, io.inputAccumulator, io.inputChunkFrames * MemoryLayout<Float32>.size)
             io.inputWritePos = 0
+            guard let slot = io.processingBuffers.first(where: {
+                !$0.busy.exchange(true, ordering: .acquiring)
+            }) else { continue }
 
+            memcpy(slot.samples, io.inputAccumulator, io.inputChunkFrames * MemoryLayout<Float32>.size)
             let chunkFrames = io.inputChunkFrames
-            nonisolated(unsafe) let processingBuffer = procBuf
-
             io.processingQueue.async { [weak io] in
+                defer { slot.busy.store(false, ordering: .releasing) }
                 guard let io else { return }
-                processInputChunk(io: io, buffer: processingBuffer, frameCount: chunkFrames)
+                processInputChunk(io: io, buffer: slot.samples, frameCount: chunkFrames)
             }
         }
     }
@@ -791,6 +825,8 @@ nonisolated private func outputRenderCallback(
 ) -> OSStatus {
     guard let ioData else { return noErr }
     let io = Unmanaged<VoiceProcessorIO>.fromOpaque(inRefCon).takeUnretainedValue()
+
+    io.ringBuffer.discardPending()
 
     // AIDEV-NOTE: Gate check — output silence while pre-buffering. This lets the ring buffer
     // accumulate ~50ms before playback starts, eliminating onset underruns.

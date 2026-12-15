@@ -47,6 +47,8 @@ final class ScreenCapture: NSObject {
 
     private var contentFilter: SCContentFilter?
     private var pickerObserver: PickerObserver?
+    private(set) var generation = 0
+
 
     // MARK: - Public API
 
@@ -55,6 +57,10 @@ final class ScreenCapture: NSObject {
     /// A separate PickerObserver class bridges the delegate callbacks into async/await
     /// via CheckedContinuation, avoiding @MainActor isolation conflicts.
     func startWithPicker() async throws {
+        guard pickerObserver == nil else { throw ScreenCaptureError.cancelled }
+        generation += 1
+        let selectionGeneration = generation
+
         let picker = SCContentSharingPicker.shared
         picker.isActive = true
 
@@ -76,21 +82,23 @@ final class ScreenCapture: NSObject {
                 picker.present()
             }
         } catch {
-            cleanupPicker()
+            if generation == selectionGeneration { cleanupPicker() }
             throw error
         }
 
+        guard generation == selectionGeneration else { throw ScreenCaptureError.cancelled }
         self.contentFilter = filter
-
-        // Try to identify what was selected by matching against available content
-        shareDescription = await resolveDescription(for: filter)
+        shareDescription = "Screen Share"
         isCapturing = true
+        cleanupPicker()
 
         print("[ScreenCapture] Started capturing: \(shareDescription)")
     }
 
     /// Stop capturing and clean up.
     func stopCapturing() async {
+        generation += 1
+        pickerObserver?.cancel()
         cleanupPicker()
         contentFilter = nil
         isCapturing = false
@@ -104,6 +112,8 @@ final class ScreenCapture: NSObject {
     /// (periodic) and the on-demand sendScreenFrame path (explicit user request).
     func captureFreshFrame() async -> (Data, CGImage)? {
         guard let filter = contentFilter else { return nil }
+        let captureGeneration = generation
+        guard isCapturing, !Task.isCancelled else { return nil }
 
         let config = SCStreamConfiguration()
         config.width = captureWidth
@@ -116,6 +126,7 @@ final class ScreenCapture: NSObject {
                 contentFilter: filter,
                 configuration: config
             )
+            guard generation == captureGeneration, isCapturing, !Task.isCancelled else { return nil }
 
             let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
             guard let jpegData = bitmapRep.representation(
@@ -143,63 +154,50 @@ final class ScreenCapture: NSObject {
         SCContentSharingPicker.shared.isActive = false
     }
 
-    /// Try to determine a human-readable description of what's being captured
-    /// by matching the filter's content rect against known windows/displays.
-    private func resolveDescription(for filter: SCContentFilter) async -> String {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(
-            false, onScreenWindowsOnly: true
-        ) else {
-            return "Screen Share"
-        }
-
-        let filterRect = filter.contentRect
-        for window in content.windows where window.isOnScreen {
-            if window.frame.equalTo(filterRect) {
-                return window.title ?? window.owningApplication?.applicationName ?? "Window"
-            }
-        }
-
-        for display in content.displays {
-            let displayRect = CGRect(x: 0, y: 0, width: display.width, height: display.height)
-            if displayRect.size.equalTo(filterRect.size) {
-                return "Display \(display.displayID)"
-            }
-        }
-
-        return "Screen Share"
-    }
 }
 
 // MARK: - Picker Observer
 
-/// Bridges SCContentSharingPickerObserver delegate callbacks into a CheckedContinuation.
-/// AIDEV-NOTE: Uses nonisolated(unsafe) for the continuation because the access pattern is
-/// safe: set once on main thread before picker.present(), consumed exactly once by whichever
-/// delegate callback fires first. Methods are nonisolated because the picker may call them
-/// from a background thread (MainActor.assumeIsolated would crash in that case).
+/// Bridges picker callbacks safely, including cancellation racing with a callback.
 private class PickerObserver: NSObject, SCContentSharingPickerObserver {
-    nonisolated(unsafe) var continuation: CheckedContinuation<SCContentFilter, Error>?
+    nonisolated private let lock = NSLock()
+    nonisolated(unsafe) private var pendingContinuation: CheckedContinuation<SCContentFilter, Error>?
+
+    nonisolated var continuation: CheckedContinuation<SCContentFilter, Error>? {
+        get { lock.withLock { pendingContinuation } }
+        set { lock.withLock { pendingContinuation = newValue } }
+    }
+
+    nonisolated private func finish(_ result: Result<SCContentFilter, Error>) {
+        let continuation = lock.withLock {
+            let continuation = pendingContinuation
+            pendingContinuation = nil
+            return continuation
+        }
+        continuation?.resume(with: result)
+    }
+
+    nonisolated func cancel() {
+        finish(.failure(ScreenCaptureError.cancelled))
+    }
 
     nonisolated func contentSharingPicker(
         _ picker: SCContentSharingPicker,
         didUpdateWith filter: SCContentFilter,
         for stream: SCStream?
     ) {
-        continuation?.resume(returning: filter)
-        continuation = nil
+        finish(.success(filter))
     }
 
     nonisolated func contentSharingPicker(
         _ picker: SCContentSharingPicker,
         didCancelFor stream: SCStream?
     ) {
-        continuation?.resume(throwing: ScreenCaptureError.cancelled)
-        continuation = nil
+        finish(.failure(ScreenCaptureError.cancelled))
     }
 
     nonisolated func contentSharingPickerStartDidFailWithError(_ error: any Error) {
-        continuation?.resume(throwing: error)
-        continuation = nil
+        finish(.failure(error))
     }
 }
 

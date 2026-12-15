@@ -3,6 +3,22 @@ import XCTest
 
 final class WebSocketTransportTests: XCTestCase {
 
+    func testGeminiRequestKeepsAPIKeyOutOfURL() {
+        let key = "secret&key=other"
+        let request = WebSocketTransport.geminiRequest(apiKey: key)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), key)
+        XCTAssertNil(request.url?.query)
+    }
+
+    func testDisconnectFinishesMessageStream() async {
+        let transport = WebSocketTransport()
+        let messages = await transport.messages
+        await transport.disconnect()
+        var iterator = messages.makeAsyncIterator()
+        let next = await iterator.next()
+        XCTAssertNil(next)
+    }
+
     func testTransportInitializesInDisconnectedState() async {
         // WebSocketTransport initializes without crashing
         let transport = WebSocketTransport()

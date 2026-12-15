@@ -9,60 +9,51 @@ enum ScreenOCR {
 
     /// Maximum characters to return. A full screen of code can produce 2000+ words;
     /// truncating keeps token usage reasonable in Gemini's context window.
-    static let maxCharacters = 3000
+    nonisolated static let maxCharacters = 3000
 
     /// Minimum confidence threshold for recognized text observations.
     /// Filters out low-confidence guesses that could feed incorrect text to the model.
-    static let minimumConfidence: Float = 0.5
+    nonisolated static let minimumConfidence: Float = 0.5
 
     /// Run OCR on a CGImage and return extracted text, ordered top-to-bottom.
     /// Returns nil if no text is recognized above the confidence threshold.
     static func extractText(from image: CGImage) async -> String? {
         await withCheckedContinuation { continuation in
-            let request = VNRecognizeTextRequest { request, error in
-                guard error == nil,
-                      let observations = request.results as? [VNRecognizedTextObservation] else {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+
+                do {
+                    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                } catch {
+                    print("[ScreenOCR] Vision request failed: \(error)")
                     continuation.resume(returning: nil)
                     return
                 }
 
-                // Sort observations top-to-bottom (Vision uses bottom-left origin,
-                // so higher y = higher on screen — sort descending)
-                let sorted = observations.sorted { $0.boundingBox.origin.y > $1.boundingBox.origin.y }
-
+                let observations = request.results ?? []
+                let sorted = observations.sorted {
+                    if $0.boundingBox.midY == $1.boundingBox.midY {
+                        return $0.boundingBox.minX < $1.boundingBox.minX
+                    }
+                    return $0.boundingBox.midY > $1.boundingBox.midY
+                }
                 var lines: [String] = []
                 var charCount = 0
-
                 for observation in sorted {
-                    guard observation.confidence >= minimumConfidence,
-                          let candidate = observation.topCandidates(1).first else {
-                        continue
-                    }
-
+                    guard let candidate = observation.topCandidates(1).first,
+                          candidate.confidence >= minimumConfidence else { continue }
                     let line = candidate.string
-                    charCount += line.count + 1 // +1 for newline
+                    charCount += line.count + 1
                     if charCount > maxCharacters {
                         lines.append("[truncated]")
                         break
                     }
                     lines.append(line)
                 }
-
                 let result = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 continuation.resume(returning: result.isEmpty ? nil : result)
-            }
-
-            // AIDEV-NOTE: .accurate is slower but significantly better for code/terminal text
-            // where every character matters. .fast misses punctuation and confuses similar chars.
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false // Don't "correct" code syntax
-
-            let handler = VNImageRequestHandler(cgImage: image, options: [:])
-            do {
-                try handler.perform([request])
-            } catch {
-                print("[ScreenOCR] Vision request failed: \(error)")
-                continuation.resume(returning: nil)
             }
         }
     }

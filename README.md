@@ -19,7 +19,7 @@ The nickname **Navi** comes from the fairy companion in *The Legend of Zelda: Oc
 
 - Bidirectional voice with real-time waveform visualization
 - On-demand screen capture via ScreenCaptureKit (configurable resolution and JPEG quality)
-- Client-side OCR and Accessibility API for enhanced screen context
+- Client-side OCR for screen context
 - Floating pill / expanded / transcript panel states with spring animations
 - Menubar controls with session status
 - Configurable voice (Puck, Charon, Kore, Aoede, Fenrir, Leda)
@@ -31,9 +31,9 @@ The nickname **Navi** comes from the fairy companion in *The Legend of Zelda: Oc
 
 ## Requirements
 
-- macOS 14 (Sonoma) or later
+- macOS 26.3 or later
 - A [Google Gemini API key](https://aistudio.google.com/apikey)
-- Xcode 16+ (to build from source)
+- Xcode 26.4 or later (to build from source)
 
 ## Getting Started
 
@@ -60,7 +60,6 @@ Navigator.app (single process, single binary)
 │
 ├── Screen
 │   ├── ScreenCapture        — ScreenCaptureKit wrapper, 1 FPS JPEG capture
-│   ├── ScreenAccessibility  — Accessibility API for window titles, selected text
 │   └── ScreenOCR            — Client-side OCR for screen context
 │
 ├── GeminiLiveClient (Swift Package)
@@ -79,12 +78,11 @@ Zero third-party dependencies. Everything uses Apple-native frameworks: SwiftUI,
 
 ## Gemini Live API Notes
 
-- Uses the `gemini-3.1-flash-live-preview` model (128K context)
+- Uses the `gemini-4-live` model in its default low-latency mode (128K context)
 - Audio: 16kHz mono Int16 PCM input, 24kHz mono Int16 PCM output
 - Video: JPEG frames at max 1 FPS via `sendRealtimeInput`
 - **The raw WebSocket protocol uses camelCase JSON** (not snake_case like the Python SDK)
-- Audio-only sessions: 15 minutes. Sessions with video frames: 2 minutes.
-- On-demand screen capture avoids the 2-minute limit until a frame is actually sent
+- Context-window compression extends long conversations; session resumption reconnects when the server rotates the WebSocket.
 
 ## Roadmap
 

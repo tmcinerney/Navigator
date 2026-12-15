@@ -19,8 +19,7 @@ public struct SetupConfig: Codable, Sendable {
     public let inputAudioTranscription: TranscriptionConfig?
     public let outputAudioTranscription: TranscriptionConfig?
     public let contextWindowCompression: ContextWindowCompressionConfig?
-    // AIDEV-NOTE: sessionResumption is sent on reconnect to resume a previous session.
-    // The handle comes from sessionResumptionUpdate events received during the session.
+    // Include an empty config on the initial connection to enable rolling handles.
     public let sessionResumption: SessionResumptionConfig?
 
     public init(
@@ -147,11 +146,11 @@ public struct SlidingWindow: Codable, Sendable {
 
 // MARK: - Session Resumption
 
-/// Sent in the setup message to resume a previous session after reconnection.
+/// Enables resumption, optionally restoring a session using a previous handle.
 public struct SessionResumptionConfig: Codable, Sendable {
-    public let handle: String
+    public let handle: String?
 
-    public init(handle: String) {
+    public init(handle: String? = nil) {
         self.handle = handle
     }
 }

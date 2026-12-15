@@ -64,6 +64,21 @@ public struct BlobData: Codable, Sendable {
     // AIDEV-NOTE: No CodingKeys — API uses camelCase
 }
 
+/// Gemini 4 Live mid-session preamble update.
+public struct ContextUpdateMessage: Encodable, Sendable {
+    public let contextUpdate: ContextUpdate
+
+    public init(systemInstruction: String) {
+        contextUpdate = ContextUpdate(
+            systemInstruction: ContentMessage(parts: [ContentPart(text: systemInstruction)])
+        )
+    }
+}
+
+public struct ContextUpdate: Encodable, Sendable {
+    public let systemInstruction: ContentMessage
+}
+
 // MARK: - Client Content Message (text turns sent to server)
 
 /// Sends a text message to the model during a live session.

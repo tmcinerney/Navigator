@@ -8,7 +8,7 @@ final class ModelsTests: XCTestCase {
     func testSetupMessageEncodesCorrectly() throws {
         let setup = SetupMessage(
             setup: SetupConfig(
-                model: "models/gemini-3.1-flash-live-preview",
+                model: "models/gemini-4-live",
                 generationConfig: GenerationConfig(
                     responseModalities: ["AUDIO"],
                     speechConfig: SpeechConfig(
@@ -36,7 +36,7 @@ final class ModelsTests: XCTestCase {
         XCTAssertNotNil(json["setup"])
 
         let setupDict = json["setup"] as! [String: Any]
-        XCTAssertEqual(setupDict["model"] as? String, "models/gemini-3.1-flash-live-preview")
+        XCTAssertEqual(setupDict["model"] as? String, "models/gemini-4-live")
 
         let genConfig = setupDict["generationConfig"] as! [String: Any]
         XCTAssertEqual(genConfig["responseModalities"] as? [String], ["AUDIO"])
@@ -171,6 +171,38 @@ final class ModelsTests: XCTestCase {
         let window = json["slidingWindow"] as! [String: Any]
         XCTAssertEqual(window["targetTokens"] as? Int, 50_000)
     }
+    func testInitialSessionResumptionEncodesAsEmptyObject() throws {
+        let config = SetupConfig(
+            model: "models/gemini-4-live",
+            contextWindowCompression: ContextWindowCompressionConfig(
+                triggerTokens: 100_000,
+                slidingWindow: SlidingWindow(targetTokens: 50_000)
+            ),
+            sessionResumption: SessionResumptionConfig()
+        )
+        let data = try JSONEncoder().encode(SetupMessage(setup: config))
+        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let setup = json["setup"] as! [String: Any]
+        XCTAssertEqual((setup["sessionResumption"] as? [String: Any])?.count, 0)
+        XCTAssertNotNil(setup["contextWindowCompression"])
+    }
+
+    func testOnlyResumableNonemptyHandlesReplaceLastHandle() async {
+        let manager = SessionManager()
+        await manager.processResumptionUpdates([
+            .sessionResumptionUpdate(handle: "valid", resumable: true),
+            .sessionResumptionUpdate(handle: "invalid", resumable: false),
+            .sessionResumptionUpdate(handle: nil, resumable: true),
+            .sessionResumptionUpdate(handle: "", resumable: true),
+            .sessionResumptionUpdate(handle: "unknown", resumable: nil)
+        ])
+        let handle = await manager.latestResumptionHandle
+        XCTAssertEqual(handle, "valid")
+        await manager.stop()
+        let stoppedHandle = await manager.latestResumptionHandle
+        XCTAssertNil(stoppedHandle)
+    }
+
 
     func testSessionResumptionConfigEncodes() throws {
         let config = SessionResumptionConfig(handle: "my-handle-uuid")
@@ -183,7 +215,7 @@ final class ModelsTests: XCTestCase {
     func testSetupConfigWithCompressionAndResumption() throws {
         let setup = SetupMessage(
             setup: SetupConfig(
-                model: "models/gemini-3.1-flash-live-preview",
+                model: "models/gemini-4-live",
                 contextWindowCompression: ContextWindowCompressionConfig(
                     triggerTokens: 100_000,
                     slidingWindow: SlidingWindow(targetTokens: 50_000)

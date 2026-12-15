@@ -7,7 +7,10 @@ public actor SessionManager {
     private var transport: WebSocketTransport
     private let eventHandler: EventHandler
     private var sessionStartTime: Date?
-    private var isVideoActive: Bool = false
+    private var messageProcessingTask: Task<Void, Never>?
+    private var connectionID = UUID()
+    private var setupContinuation: CheckedContinuation<Void, Error>?
+    private var setupTimeoutTask: Task<Void, Never>?
 
     // AIDEV-NOTE: eventStream and eventContinuation are recreated in each start() call,
     // same pattern as WebSocketTransport. After disconnect, eventContinuation.finish()
@@ -29,7 +32,7 @@ public actor SessionManager {
     /// Time remaining in the current session (seconds).
     public var timeRemaining: TimeInterval {
         guard let start = sessionStartTime else { return 0 }
-        let limit: TimeInterval = isVideoActive ? 120 : 900 // 2min or 15min
+        let limit: TimeInterval = 600 // Connections are periodically rotated, even with compression.
         let elapsed = Date().timeIntervalSince(start)
         return max(0, limit - elapsed)
     }
@@ -48,11 +51,20 @@ public actor SessionManager {
     // reject speechConfig.languageCode. Language is controlled via system instructions.
     public func start(
         apiKey: String,
-        model: String = "gemini-3.1-flash-live-preview",
+        model: String = "gemini-4-live",
         voiceName: String = "Puck",
         systemInstruction: String
     ) async throws {
-        // Create fresh event stream for this session
+        finishSetup(.failure(GeminiLiveError.connectionFailed("Session replaced")))
+        messageProcessingTask?.cancel()
+        eventContinuation.finish()
+        connectionID = UUID()
+        let id = connectionID
+        latestResumptionHandle = nil
+        sessionStartTime = nil
+        await transport.disconnect()
+        guard connectionID == id else { throw CancellationError() }
+        transport = WebSocketTransport()
         var cont: AsyncStream<GeminiEvent>.Continuation!
         self.eventStream = AsyncStream { cont = $0 }
         self.eventContinuation = cont
@@ -62,6 +74,7 @@ public actor SessionManager {
         self.storedModel = model
 
         try await transport.connect(apiKey: apiKey, model: model)
+        guard connectionID == id else { throw CancellationError() }
 
         // Build setup config — includes compression to prevent context overflow at ~15min
         // AIDEV-NOTE: triggerTokens=100000 / targetTokens=50000 means the server prunes
@@ -80,11 +93,7 @@ public actor SessionManager {
             systemInstruction: ContentMessage(
                 parts: [ContentPart(text: systemInstruction)]
             ),
-            // AIDEV-NOTE: TURN_INCLUDES_ONLY_ACTIVITY means video frames update the model's
-            // visual context silently without triggering a response. The model only responds
-            // when it detects audio activity (user speaking). Without this, the default
-            // TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO causes the model to respond to
-            // every video frame, creating a loop of unwanted "anything else?" prompts.
+            // Exclude video outside detected activity from the model's turn.
             realtimeInputConfig: RealtimeInputConfig(
                 turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY"
             ),
@@ -93,18 +102,28 @@ public actor SessionManager {
             contextWindowCompression: ContextWindowCompressionConfig(
                 triggerTokens: 100_000,
                 slidingWindow: SlidingWindow(targetTokens: 50_000)
-            )
+            ),
+            sessionResumption: SessionResumptionConfig()
         )
         self.storedSetupConfig = config
 
         let setup = SetupMessage(setup: config)
         print("[SessionManager] Sending setup message...")
-        try await transport.send(setup)
+        do {
+            try await transport.send(setup)
+        } catch {
+            if connectionID == id {
+                eventContinuation.finish()
+                await transport.disconnect()
+            }
+            throw error
+        }
+        guard connectionID == id else { throw CancellationError() }
         print("[SessionManager] Setup sent, starting message processing")
+        // Do not report a connection until the server accepts the setup.
+        try await waitForSetup()
+        guard connectionID == id else { throw CancellationError() }
         sessionStartTime = Date()
-
-        // Start processing incoming messages
-        startMessageProcessing()
     }
 
     /// Send audio data (PCM Int16, 16kHz mono).
@@ -133,21 +152,23 @@ public actor SessionManager {
     public func sendVideo(_ jpegData: Data) async throws {
         let input = RealtimeVideoInput(jpegData: jpegData)
         try await transport.send(input)
-        if !isVideoActive {
-            isVideoActive = true
-            // Reset session start since video changes the time limit
-            sessionStartTime = Date()
-        }
     }
 
-    /// Update the stored resumption handle (called by AppCoordinator on receiving the event).
-    private var handleUpdateCount = 0
-    public func storeResumptionHandle(_ handle: String) {
-        self.latestResumptionHandle = handle
-        handleUpdateCount += 1
-        // AIDEV-NOTE: Handles arrive every few seconds — only log first and every 30th
-        if handleUpdateCount == 1 || handleUpdateCount % 30 == 0 {
-            print("[SessionManager] Resumption handle #\(handleUpdateCount): \(handle.prefix(12))...")
+    /// Replace the system instruction with an ordered Gemini 4 Live context update.
+    /// A successful return only means the local WebSocket send completed.
+    public func updateSystemInstruction(_ instruction: String) async throws {
+        guard sessionStartTime != nil else {
+            throw GeminiLiveError.connectionFailed("Session is not connected")
+        }
+        try await transport.send(ContextUpdateMessage(systemInstruction: instruction))
+    }
+
+    func processResumptionUpdates(_ events: [GeminiEvent]) {
+        for event in events {
+            if case .sessionResumptionUpdate(let handle, let resumable) = event,
+               resumable == true, let handle, !handle.isEmpty {
+                latestResumptionHandle = handle
+            }
         }
     }
 
@@ -162,10 +183,17 @@ public actor SessionManager {
             throw GeminiLiveError.connectionFailed("Missing reconnection state (no API key, config, or resumption handle)")
         }
 
-        print("[SessionManager] Reconnecting with resumption handle: \(handle.prefix(12))...")
+        print("[SessionManager] Reconnecting with resumption handle")
 
-        // Tear down old transport
+        // Stop the old processor before replacing its transport and event stream.
+        finishSetup(.failure(GeminiLiveError.connectionFailed("Session replaced")))
+        connectionID = UUID()
+        let id = connectionID
+        messageProcessingTask?.cancel()
+        eventContinuation.finish()
+        sessionStartTime = nil
         await transport.disconnect()
+        guard connectionID == id else { throw CancellationError() }
 
         // Create fresh transport and event stream
         self.transport = WebSocketTransport()
@@ -175,6 +203,7 @@ public actor SessionManager {
         self.eventContinuation = cont
 
         try await transport.connect(apiKey: apiKey, model: model)
+        guard connectionID == id else { throw CancellationError() }
 
         // Rebuild setup with resumption handle — reuses same model/voice/system config
         let resumeConfig = SetupConfig(
@@ -189,53 +218,123 @@ public actor SessionManager {
         )
 
         let setup = SetupMessage(setup: resumeConfig)
-        try await transport.send(setup)
+        do {
+            try await transport.send(setup)
+        } catch {
+            if connectionID == id {
+                eventContinuation.finish()
+                await transport.disconnect()
+            }
+            throw error
+        }
+        guard connectionID == id else { throw CancellationError() }
         print("[SessionManager] Reconnect setup sent with resumption handle")
-        // AIDEV-NOTE: Invalidate handle after use — Gemini handles are single-use.
-        // A new handle will arrive via sessionResumptionUpdate if the server accepts the resume.
-        latestResumptionHandle = nil
+        // Keep the last valid handle until a newer resumable update replaces it.
+        try await waitForSetup()
+        guard connectionID == id else { throw CancellationError() }
         sessionStartTime = Date()
-
-        // Start processing on the new transport
-        startMessageProcessing()
     }
 
     /// Stop the current session.
     public func stop() async {
-        await transport.disconnect()
+        finishSetup(.failure(GeminiLiveError.connectionFailed("Session stopped")))
+        connectionID = UUID()
+        messageProcessingTask?.cancel()
+        messageProcessingTask = nil
+        eventContinuation.finish()
         sessionStartTime = nil
-        isVideoActive = false
         latestResumptionHandle = nil
         storedApiKey = nil
         storedModel = nil
         storedSetupConfig = nil
+        await transport.disconnect()
     }
+
+    private func finishSetup(_ result: Result<Void, Error>) {
+        setupTimeoutTask?.cancel()
+        setupTimeoutTask = nil
+        let continuation = setupContinuation
+        setupContinuation = nil
+        continuation?.resume(with: result)
+    }
+
+    private func waitForSetup() async throws {
+        let id = connectionID
+        do {
+            try await withCheckedThrowingContinuation { continuation in
+                setupContinuation = continuation
+                startMessageProcessing()
+                setupTimeoutTask = Task { [weak self] in
+                    do {
+                        try await Task.sleep(nanoseconds: 30_000_000_000)
+                    } catch {
+                        return
+                    }
+                    await self?.setupTimedOut(id: id)
+                }
+            }
+        } catch {
+            if connectionID == id {
+                messageProcessingTask?.cancel()
+                eventContinuation.finish()
+                await transport.disconnect()
+            }
+            throw error
+        }
+    }
+    private func setupTimedOut(id: UUID) {
+        guard connectionID == id else { return }
+        finishSetup(.failure(GeminiLiveError.connectionFailed("Timed out waiting for setup")))
+    }
+
+    private func processMessage(
+        _ result: Result<String, Error>,
+        id: UUID,
+        continuation: AsyncStream<GeminiEvent>.Continuation
+    ) -> Bool {
+        guard connectionID == id else { return false }
+        switch result {
+        case .success(let jsonString):
+            let events = eventHandler.parse(jsonString)
+            // Store handles before publishing GoAway from the same message.
+            processResumptionUpdates(events)
+            for event in events {
+                if case .setupComplete = event {
+                    finishSetup(.success(()))
+                } else if case .error(let error) = event {
+                    finishSetup(.failure(error))
+                }
+            }
+            for event in events {
+                continuation.yield(event)
+            }
+        case .failure(let error):
+            finishSetup(.failure(error))
+            print("[SessionManager] Message processing error: \(error.localizedDescription)")
+            continuation.yield(.error(.connectionFailed(error.localizedDescription)))
+        }
+        return true
+    }
+
+    private func messageStreamEnded(id: UUID) {
+        guard connectionID == id else { return }
+        finishSetup(.failure(GeminiLiveError.connectionFailed("Connection closed before setup completed")))
+    }
+
 
     // MARK: - Private
 
     private func startMessageProcessing() {
-        // AIDEV-NOTE: Capture continuation as local let so the Task closure doesn't
-        // need actor isolation to access it (it became var to support reconnection).
-        let eventCont = self.eventContinuation
-        Task { [weak self] in
-            guard let self else { return }
-            let messages = await self.transport.messages
+        let eventCont = eventContinuation
+        let transport = transport
+        let id = connectionID
+        messageProcessingTask = Task { [weak self] in
+            let messages = await transport.messages
             for await result in messages {
-                switch result {
-                case .success(let jsonString):
-                    let events = self.eventHandler.parse(jsonString)
-                    for event in events {
-                        eventCont.yield(event)
-                    }
-                case .failure(let error):
-                    print("[SessionManager] Message processing error: \(error.localizedDescription)")
-                    eventCont.yield(
-                        .error(.connectionFailed(error.localizedDescription))
-                    )
-                }
+                guard let self, !Task.isCancelled,
+                      await self.processMessage(result, id: id, continuation: eventCont) else { break }
             }
-            // AIDEV-NOTE: Finish the event stream when message processing ends so
-            // AppCoordinator's for-await loop exits cleanly.
+            await self?.messageStreamEnded(id: id)
             eventCont.finish()
         }
     }
