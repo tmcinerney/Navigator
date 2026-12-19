@@ -65,7 +65,7 @@ Navigator/Navigator/
 - [ ] **Step 1: Create the Swift Package directory structure**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 mkdir -p GeminiLiveClient/Sources/GeminiLiveClient/Models
 mkdir -p GeminiLiveClient/Tests/GeminiLiveClientTests
 ```
@@ -133,7 +133,7 @@ final class GeminiLiveClientTests: XCTestCase {
 - [ ] **Step 5: Verify the package builds and tests pass**
 
 ```bash
-cd ~/Code/Public/Navigator/GeminiLiveClient
+cd ~/Code/Personal/Navigator/GeminiLiveClient
 swift build
 swift test
 ```
@@ -147,14 +147,14 @@ In Xcode: File → Add Package Dependencies → Add Local → select `GeminiLive
 Alternatively, from CLI, verify the package resolves:
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
 - [ ] **Step 7: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add GeminiLiveClient/
 git commit -m "feat: scaffold GeminiLiveClient Swift Package"
 ```
@@ -665,7 +665,7 @@ final class ModelsTests: XCTestCase {
 - [ ] **Step 6: Run tests**
 
 ```bash
-cd ~/Code/Public/Navigator/GeminiLiveClient
+cd ~/Code/Personal/Navigator/GeminiLiveClient
 swift test
 ```
 
@@ -674,7 +674,7 @@ Expected: All tests pass.
 - [ ] **Step 7: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add GeminiLiveClient/Sources/GeminiLiveClient/Models/ GeminiLiveClient/Tests/
 git commit -m "feat: add Codable models for Gemini Live WebSocket protocol"
 ```
@@ -888,7 +888,7 @@ final class WebSocketTransportTests: XCTestCase {
 - [ ] **Step 3: Run tests**
 
 ```bash
-cd ~/Code/Public/Navigator/GeminiLiveClient
+cd ~/Code/Personal/Navigator/GeminiLiveClient
 swift test
 ```
 
@@ -897,7 +897,7 @@ Expected: All tests pass.
 - [ ] **Step 4: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add GeminiLiveClient/Sources/GeminiLiveClient/WebSocketTransport.swift
 git add GeminiLiveClient/Tests/GeminiLiveClientTests/WebSocketTransportTests.swift
 git commit -m "feat: add WebSocketTransport with ping/pong keepalive"
@@ -1156,7 +1156,7 @@ final class EventHandlerTests: XCTestCase {
 - [ ] **Step 3: Run tests**
 
 ```bash
-cd ~/Code/Public/Navigator/GeminiLiveClient
+cd ~/Code/Personal/Navigator/GeminiLiveClient
 swift test
 ```
 
@@ -1165,7 +1165,7 @@ Expected: All tests pass.
 - [ ] **Step 4: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add GeminiLiveClient/Sources/GeminiLiveClient/EventHandler.swift
 git add GeminiLiveClient/Tests/GeminiLiveClientTests/EventHandlerTests.swift
 git commit -m "feat: add EventHandler for parsing Gemini Live server messages"
@@ -1305,7 +1305,7 @@ public actor SessionManager {
 - [ ] **Step 2: Build the package**
 
 ```bash
-cd ~/Code/Public/Navigator/GeminiLiveClient
+cd ~/Code/Personal/Navigator/GeminiLiveClient
 swift build
 ```
 
@@ -1314,7 +1314,7 @@ Expected: Build succeeds.
 - [ ] **Step 3: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add GeminiLiveClient/Sources/GeminiLiveClient/SessionManager.swift
 git commit -m "feat: add SessionManager for Gemini Live session lifecycle"
 ```
@@ -1330,7 +1330,7 @@ git commit -m "feat: add SessionManager for Gemini Live session lifecycle"
 - [ ] **Step 1: Create directory structure**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 mkdir -p Navigator/Helpers Navigator/Auth
 ```
 
@@ -1445,7 +1445,7 @@ final class AuthProvider {
 - [ ] **Step 4: Build the app**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -1454,7 +1454,7 @@ Expected: Build succeeds.
 - [ ] **Step 5: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Helpers/KeychainHelper.swift Navigator/Auth/AuthProvider.swift
 git commit -m "feat: add KeychainHelper and AuthProvider for API key storage"
 ```
@@ -1469,7 +1469,7 @@ git commit -m "feat: add KeychainHelper and AuthProvider for API key storage"
 - [ ] **Step 1: Create directory**
 
 ```bash
-mkdir -p ~/Code/Public/Navigator/Navigator/Audio
+mkdir -p ~/Code/Personal/Navigator/Navigator/Audio
 ```
 
 - [ ] **Step 2: Write AudioCapture**
@@ -1585,7 +1585,7 @@ final class AudioCapture {
 - [ ] **Step 3: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -1594,7 +1594,7 @@ Expected: Build succeeds. (Cannot unit test mic capture without hardware.)
 - [ ] **Step 4: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Audio/AudioCapture.swift
 git commit -m "feat: add AudioCapture with AVAudioEngine and Accelerate downsampling"
 ```
@@ -1702,7 +1702,7 @@ final class AudioPlayback {
 - [ ] **Step 2: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -1711,7 +1711,7 @@ Expected: Build succeeds.
 - [ ] **Step 3: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Audio/AudioPlayback.swift
 git commit -m "feat: add AudioPlayback with PCM queue and barge-in flush"
 ```
@@ -1889,7 +1889,7 @@ final class AppCoordinator {
 - [ ] **Step 2: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -1898,7 +1898,7 @@ Expected: Build succeeds. (Requires GeminiLiveClient linked to app target.)
 - [ ] **Step 3: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/AppCoordinator.swift
 git commit -m "feat: add AppCoordinator as central state owner"
 ```
@@ -1916,7 +1916,7 @@ git commit -m "feat: add AppCoordinator as central state owner"
 - [ ] **Step 1: Create Views directory**
 
 ```bash
-mkdir -p ~/Code/Public/Navigator/Navigator/Views
+mkdir -p ~/Code/Personal/Navigator/Navigator/Views
 ```
 
 - [ ] **Step 2: Write WaveformView**
@@ -2150,13 +2150,13 @@ struct NavigatorApp: App {
 - [ ] **Step 5: Delete ContentView.swift**
 
 ```bash
-rm ~/Code/Public/Navigator/Navigator/ContentView.swift
+rm ~/Code/Personal/Navigator/Navigator/ContentView.swift
 ```
 
 - [ ] **Step 6: Build and run**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -2167,7 +2167,7 @@ Expected: Build succeeds. Running the app should show a menubar icon and a pill-
 - [ ] **Step 7: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Views/ Navigator/NavigatorApp.swift
 git rm Navigator/ContentView.swift
 git commit -m "feat: add minimal pill UI with menubar, waveform, and session controls"
@@ -2218,7 +2218,7 @@ If the connection fails:
 - [ ] **Step 7: Final commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add -A
 git commit -m "feat: Phase 1 complete — working voice conversation with Gemini Live"
 ```

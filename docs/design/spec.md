@@ -530,7 +530,7 @@ Production-grade auth and long sessions.
 
 **From CLI:**
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 

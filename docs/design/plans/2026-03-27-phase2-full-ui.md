@@ -54,7 +54,7 @@ Navigator/Navigator/
 - [ ] **Step 1: Create directories**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 mkdir -p Navigator/Panel Navigator/Settings
 ```
 
@@ -138,7 +138,7 @@ struct StatusDot: View {
 - [ ] **Step 5: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -147,7 +147,7 @@ Expected: Build succeeds.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Panel/PanelState.swift Navigator/Views/ControlButton.swift Navigator/Views/StatusDot.swift
 git commit -m "feat: add PanelState enum and shared UI components"
 ```
@@ -201,7 +201,7 @@ Add these methods after the `toggleMute()` method:
 - [ ] **Step 3: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -210,7 +210,7 @@ Expected: Build succeeds.
 - [ ] **Step 4: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/AppCoordinator.swift
 git commit -m "feat: add panelState and transcript toggle to AppCoordinator"
 ```
@@ -379,7 +379,7 @@ struct ExpandedView: View {
 - [ ] **Step 2: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -449,7 +449,7 @@ struct TranscriptView: View {
 - [ ] **Step 2: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -458,7 +458,7 @@ Expected: Build succeeds now that both ExpandedView and TranscriptView exist.
 - [ ] **Step 3: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Panel/ExpandedView.swift Navigator/Panel/TranscriptView.swift
 git commit -m "feat: add ExpandedView and TranscriptView for panel states"
 ```
@@ -616,7 +616,7 @@ struct PanelContentView: View {
 - [ ] **Step 3: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -625,7 +625,7 @@ Expected: Build succeeds.
 - [ ] **Step 4: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Panel/FloatingPanelController.swift
 git commit -m "feat: add FloatingPanelController with NSPanel, vibrancy, and state switching"
 ```
@@ -705,14 +705,14 @@ struct PillView: View {
 - [ ] **Step 2: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
 - [ ] **Step 3: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Views/PillView.swift
 git commit -m "refactor: update PillView for NSPanel integration"
 ```
@@ -1034,7 +1034,7 @@ struct PersonalityTab: View {
 - [ ] **Step 2: Build and run**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -1049,7 +1049,7 @@ Expected: Build succeeds. The app should show:
 - [ ] **Step 3: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/NavigatorApp.swift Navigator/Settings/SettingsView.swift
 git commit -m "feat: add Settings window and update NavigatorApp for NSPanel"
 ```
@@ -1091,7 +1091,7 @@ Manual test checklist:
 - [ ] **Step 4: Final commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add -A
 git commit -m "feat: Phase 2 complete — full UI with NSPanel, pill/expanded/transcript states, settings"
 ```

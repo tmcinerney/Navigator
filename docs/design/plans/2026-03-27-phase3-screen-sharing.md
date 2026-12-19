@@ -52,7 +52,7 @@ Navigator/Navigator/
 - [ ] **Step 1: Create directory**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 mkdir -p Navigator/Screen
 ```
 
@@ -294,7 +294,7 @@ Privacy - Screen Capture Usage Description: Navigator needs screen access to sha
 - [ ] **Step 4: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
@@ -303,7 +303,7 @@ Expected: Build succeeds. Screen recording permission will be requested at runti
 - [ ] **Step 5: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Screen/ScreenCapture.swift
 git commit -m "feat: add ScreenCapture with ScreenCaptureKit for on-demand frame capture"
 ```
@@ -442,14 +442,14 @@ In `stopSession()`, after `audioPlayback.stop()`, add:
 - [ ] **Step 6: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
 - [ ] **Step 7: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/AppCoordinator.swift
 git commit -m "feat: add screen sharing state and on-demand frame sending to AppCoordinator"
 ```
@@ -502,14 +502,14 @@ In the header section, after the status label, add a screen share indicator when
 - [ ] **Step 3: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Panel/ExpandedView.swift
 git commit -m "feat: enable screen share button and status indicator in ExpandedView"
 ```
@@ -592,14 +592,14 @@ struct ScreenTab: View {
 - [ ] **Step 3: Build**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/Settings/SettingsView.swift
 git commit -m "feat: add Screen settings tab with resolution and JPEG quality controls"
 ```
@@ -631,14 +631,14 @@ In `NavigatorApp.swift`, inside the `if coordinator.authProvider.isAuthenticated
 - [ ] **Step 2: Build and run**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 xcodebuild -scheme Navigator -destination 'platform=macOS' build
 ```
 
 - [ ] **Step 3: Commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add Navigator/NavigatorApp.swift
 git commit -m "feat: add screen share toggle to menubar"
 ```
@@ -688,7 +688,7 @@ Common issues:
 - [ ] **Step 8: Final commit**
 
 ```bash
-cd ~/Code/Public/Navigator
+cd ~/Code/Personal/Navigator
 git add -A
 git commit -m "feat: Phase 3 complete — on-demand screen sharing with ScreenCaptureKit"
 ```
